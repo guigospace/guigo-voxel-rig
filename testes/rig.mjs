@@ -151,8 +151,14 @@ console.log('armas');
   const r2 = R.mountWeapons(d.group, ENCAIXES, { boca: null, cauda: { id: 'macaTeste' } });
   assert.ok(!d.group.getObjectByName('Boca') && r2.boca === null);
   assert.equal(d.group.getObjectByName('Encaixe_cauda'), noCauda, 'o nó do encaixe deveria voltar como o mesmo objeto');
+  const r3 = R.mountWeapons(d.group, ENCAIXES, { boca: { id: 'espadaTeste' } });
+  assert.deepEqual(Object.keys(r3), ['boca']);
+  assert.ok(d.group.getObjectByName('Arma_macaTeste'), 'a cauda não foi citada: a maça deveria ficar');
+  R.mountWeapons(d.group, ENCAIXES, { boca: null });
+  capturar(); R.mountWeapons(d.group, ENCAIXES, { orelha: { id: 'espadaTeste' } }); soltar();
+  assert.equal(avisos.length, 1);
   assert.deepEqual(R.socketNodes(d.group, ENCAIXES).map((x) => x.socket.name), ['cauda']);
-  ok('mountWeapons: boca, cauda com rotação, aviso sem pose, nó reaproveitado, socketNodes');
+  ok('mountWeapons: boca, cauda com rotação, aviso sem pose, nó reaproveitado, só os encaixes citados mudam, socketNodes');
 }
 
 // ---------------------------------------------------------------------------------------

@@ -75,18 +75,19 @@ export function mountQuaternion(a: Archetype, side: "right" | "left", type?: str
  * @property {number} [seed]
  */
 /**
- * Prende armas em encaixes nomeados de um personagem já montado (sem refazer os clipes). Para cada encaixe da lista,
- * na ordem, tira o que estava preso nele (o nó sai do osso e a geometria é descartada) e prende a arma de
- * `items[nome]`, se houver. O nó que sai é guardado e volta como o MESMO objeto: as ações de um AnimationMixer
- * guardam a ligação das trilhas pelo nome, e um nó novo deixaria a ligação antiga presa ao que saiu.
+ * Prende armas em encaixes nomeados de um personagem já montado (sem refazer os clipes). Só os encaixes citados em
+ * `items` mudam: para cada um (na ordem da lista de encaixes), tira o que estava preso nele (o nó sai do osso e a
+ * geometria é descartada) e prende a arma de `items[nome]` (`null` = só esvazia). Os encaixes não citados ficam como
+ * estão. O nó que sai é guardado e volta como o MESMO objeto: as ações de um AnimationMixer guardam a ligação das
+ * trilhas pelo nome, e um nó novo deixaria a ligação antiga presa ao que saiu.
  * Uma arma cujo arquétipo não tem pose para o tipo do encaixe é ignorada, com aviso.
  * @param {THREE.Object3D} group raiz do personagem
  * @param {readonly SocketDefinition[]} sockets encaixes do personagem
- * @param {Record<string, SocketItem | null | undefined>} items o que vai em cada encaixe (pelo nome)
+ * @param {Record<string, SocketItem | null>} items o que vai em cada encaixe citado (pelo nome; null = vazio)
  * @param {{ bake?: number, warnings?: string[] }} [options]
- * @returns {Record<string, THREE.Mesh | null>} malha presa em cada encaixe da lista (null = vazio)
+ * @returns {Record<string, THREE.Mesh | null>} malha presa em cada encaixe citado (null = vazio)
  */
-export function mountWeapons(group: THREE.Object3D, sockets: readonly SocketDefinition[], items?: Record<string, SocketItem | null | undefined>, { bake, warnings }?: {
+export function mountWeapons(group: THREE.Object3D, sockets: readonly SocketDefinition[], items?: Record<string, SocketItem | null>, { bake, warnings }?: {
     bake?: number;
     warnings?: string[];
 }): Record<string, THREE.Mesh | null>;
