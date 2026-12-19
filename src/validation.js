@@ -1,0 +1,393 @@
+// validation.js — medição de colisão e de contato com o chão durante uma animação, para qualquer esqueleto.
+//
+// Como a distância é medida: cada malha é amostrada em pontos sobre a superfície (a cada meio voxel),
+// transformada para o mundo a cada quadro, e a menor distância ponto-a-ponto entre dois grupos é
+// obtida com uma grade espacial. A precisão é de ~meio voxel (1,25 cm).
+//
+// Os GRUPOS (conjuntos de malhas, escolhidos por um predicado sobre o caminho de ossos) e os PARES de grupos medidos
+// vêm de um conjunto de regras (`collisionRules()`), que cada criador monta para o seu esqueleto:
+//
+//   const regras = collisionRules();
+//   regras.registerGroup('cabeca', boneGroup('Cabeca'));
+//   regras.registerGroup('arma', boneGroup('Encaixe_boca'));
+//   regras.registerPair('arma', 'cabeca');
+//   const r = validateAnimation(cachorro, cachorro.clips.Attack, { rules: regras });
+
+import * as THREE from 'three';
+import { S } from './common.js';
+
+const VOXEL = S;
+const SAMPLE_STEP = VOXEL / 2;
+const CELL = 0.05;
+
+// ---------- grupos e pares ----------
+/**
+ * Predicado de grupo: recebe a malha, o caminho dela a partir da raiz ('Quadril/Tronco/Cabeca/Rosto') e os
+ * segmentos desse caminho.
+ * @typedef {(mesh: THREE.Mesh, path: string, segments: string[]) => boolean} GroupPredicate
+ */
+
+/**
+ * @typedef {object} CollisionRules
+ * @property {Map<string, GroupPredicate>} groups nome → predicado
+ * @property {{ a: string, b: string, label: string }[]} pairs pares medidos
+ * @property {(name: string, predicate: GroupPredicate) => void} registerGroup define (ou troca) um grupo
+ * @property {(a: string, b: string, label?: string) => void} registerPair define um par (rótulo padrão `a×b`)
+ */
+
+/**
+ * Cria um conjunto de regras de colisão (grupos e pares), vazio.
+ * @returns {CollisionRules}
+ */
+export function collisionRules() {
+  /** @type {Map<string, GroupPredicate>} */
+  const groups = new Map();
+  /** @type {{ a: string, b: string, label: string }[]} */
+  const pairs = [];
+  return {
+    groups, pairs,
+    registerGroup(name, predicate) { groups.set(name, predicate); },
+    registerPair(a, b, label = `${a}×${b}`) {
+      if (!pairs.some((p) => p.a === a && p.b === b)) pairs.push({ a, b, label });
+    },
+  };
+}
+
+/**
+ * Predicado de grupo: as malhas que estão abaixo de algum destes ossos (ou nós) no caminho.
+ * @param {...string} names
+ * @returns {GroupPredicate}
+ */
+export function boneGroup(...names) {
+  return (m, c, segs) => names.some((n) => segs.includes(n));
+}
+
+// ---------- utilidades de grafo ----------
+/**
+ * Todas as malhas sob `root` (inclusive).
+ * @param {THREE.Object3D} root
+ * @returns {Generator<THREE.Mesh>}
+ */
+export function* meshesOf(root) {
+  const stack = [root];
+  while (stack.length) { const o = stack.pop(); if (o.isMesh) yield o; for (const f of o.children) stack.push(f); }
+}
+/**
+ * Caminho de um nó a partir da raiz, com '/' ('Quadril/Tronco/Cabeca'); nós sem nome viram 'malha' ou 'no'.
+ * @param {THREE.Object3D} node
+ * @param {THREE.Object3D} root
+ * @returns {string}
+ */
+export function pathOf(node, root) {
+  const p = [];
+  for (let o = node; o && o !== root; o = o.parent) p.unshift(o.name || (o.isMesh ? 'malha' : 'no'));
+  return p.join('/');
+}
+const round4 = (v) => Math.round(v * 10000) / 10000;
+
+// ---------- amostragem de superfície ----------
+function sampleGeometry(geo) {
+  const pos = geo.getAttribute('position').array, idx = geo.index ? geo.index.array : null, out = [];
+  const count = idx ? idx.length : pos.length / 3;
+  const a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0];
+  for (let t = 0; t < count; t += 3) {
+    const i0 = idx ? idx[t] : t, i1 = idx ? idx[t + 1] : t + 1, i2 = idx ? idx[t + 2] : t + 2;
+    for (let k = 0; k < 3; k++) { a[k] = pos[i0 * 3 + k]; b[k] = pos[i1 * 3 + k]; c[k] = pos[i2 * 3 + k]; }
+    const e = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), Math.hypot(c[0] - a[0], c[1] - a[1], c[2] - a[2]), Math.hypot(c[0] - b[0], c[1] - b[1], c[2] - b[2]));
+    const n = Math.max(1, Math.ceil(e / SAMPLE_STEP));
+    for (let i = 0; i <= n; i++) for (let j = 0; i + j <= n; j++) {
+      const u = i / n, v = j / n, w = 1 - u - v;
+      out.push(a[0] * w + b[0] * u + c[0] * v, a[1] * w + b[1] * u + c[1] * v, a[2] * w + b[2] * u + c[2] * v);
+    }
+  }
+  return Float32Array.from(out);
+}
+
+/**
+ * Pontos amostrados na superfície da malha (a cada meio voxel), locais à malha. Guardados na própria malha
+ * (`mesh._amostras`), calculados uma vez.
+ * @param {THREE.Mesh} mesh
+ * @returns {Float32Array}
+ */
+export function surfaceSamples(mesh) {
+  const m = /** @type {any} */ (mesh);
+  if (!m._amostras) m._amostras = sampleGeometry(mesh.geometry);
+  return m._amostras;
+}
+
+function prepareGroups(root, usedNames, GROUPS) {
+  root.updateMatrixWorld(true);
+  const groups = new Map();
+  for (const name of usedNames) groups.set(name, []);
+  for (const m of meshesOf(root)) {
+    const path = pathOf(m, root), segs = path.split('/');
+    for (const name of usedNames) if (GROUPS.get(name)(m, path, segs)) {
+      surfaceSamples(m);
+      groups.get(name).push(m);
+    }
+  }
+  return groups;
+}
+
+/**
+ * Pontos de superfície das malhas (surfaceSamples) em coordenadas de mundo, na pose atual (matrixWorld).
+ * @param {THREE.Mesh[]} meshes
+ * @returns {Float32Array}
+ */
+export function worldPoints(meshes) {
+  let n = 0; for (const m of meshes) n += surfaceSamples(m).length;
+  const out = new Float32Array(n); let o = 0;
+  for (const m of meshes) {
+    const e = m.matrixWorld.elements, s = /** @type {any} */ (m)._amostras;
+    for (let i = 0; i < s.length; i += 3, o += 3) {
+      const x = s[i], y = s[i + 1], z = s[i + 2];
+      out[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      out[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      out[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+  }
+  return out;
+}
+
+function buildGrid(p) {
+  const g = new Map(), min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) {
+    const cx = Math.floor(p[i] / CELL), cy = Math.floor(p[i + 1] / CELL), cz = Math.floor(p[i + 2] / CELL);
+    const k = (cx * 4096 + cy) * 4096 + cz;
+    let l = g.get(k); if (!l) g.set(k, l = []); l.push(i);
+    for (let d = 0; d < 3; d++) { if (p[i + d] < min[d]) min[d] = p[i + d]; if (p[i + d] > max[d]) max[d] = p[i + d]; }
+  }
+  return { g, p, min, max };
+}
+
+// menor distância entre os pontos A e a grade de B, limitada a `reach`
+function nearest(A, GB, reach) {
+  let best = reach, pair = null;
+  const { g, p: B, min, max } = GB;
+  for (let i = 0; i < A.length; i += 3) {
+    const x = A[i], y = A[i + 1], z = A[i + 2];
+    const dx = Math.max(min[0] - x, 0, x - max[0]), dy = Math.max(min[1] - y, 0, y - max[1]), dz = Math.max(min[2] - z, 0, z - max[2]);
+    if (Math.hypot(dx, dy, dz) >= best) continue;
+    const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), cz = Math.floor(z / CELL);
+    for (let r = 0; r * CELL <= best; r++) {
+      for (let ax = -r; ax <= r; ax++) for (let ay = -r; ay <= r; ay++) for (let az = -r; az <= r; az++) {
+        if (Math.max(Math.abs(ax), Math.abs(ay), Math.abs(az)) !== r) continue;
+        const l = g.get(((cx + ax) * 4096 + cy + ay) * 4096 + cz + az);
+        if (!l) continue;
+        for (const j of l) {
+          const d = Math.hypot(B[j] - x, B[j + 1] - y, B[j + 2] - z);
+          if (d < best) { best = d; pair = [i, j]; }
+        }
+      }
+    }
+  }
+  return { distancia: best, ponto: pair ? { a: [A[pair[0]], A[pair[0] + 1], A[pair[0] + 2]].map(round4), b: [B[pair[1]], B[pair[1] + 1], B[pair[1] + 2]].map(round4) } : null };
+}
+
+/**
+ * @typedef {object} Measurer
+ * @property {string[]} labels rótulos dos pares que puderam ser medidos (os dois grupos têm malhas)
+ * @property {(cotas?: Record<string, number>, reach?: number) => Record<string, { distancia: number, ponto: { a: number[], b: number[] } | null }>} pose
+ *   mede todos os pares ativos na pose atual, em metros, limitados a `reach` ou à cota do rótulo
+ */
+
+/**
+ * Prepara a medição de um personagem com um conjunto de regras: devolve `pose(cotas, reach)`, que mede todos os pares
+ * ativos na pose atual (`{ rótulo: { distancia, ponto } }`, em metros, limitados a `reach` ou à cota do rótulo).
+ * @param {{ group: THREE.Object3D }} character
+ * @param {Pick<CollisionRules, 'groups' | 'pairs'>} rules
+ * @returns {Measurer}
+ */
+export function createMeasurer(character, rules) {
+  const GROUPS = rules.groups;
+  const pairs = rules.pairs.filter((x) => GROUPS.has(x.a) && GROUPS.has(x.b));
+  const used = [...new Set(pairs.flatMap((x) => [x.a, x.b]))];
+  const groups = prepareGroups(character.group, used, GROUPS);
+  const active = pairs.filter((x) => groups.get(x.a).length && groups.get(x.b).length);
+  return {
+    labels: active.map((x) => x.label),
+    pose(cotas = {}, reach = 0.4) {
+      character.group.updateMatrixWorld(true);
+      const pts = new Map(), grids = new Map(), r = {};
+      const P = (n) => pts.get(n) || (pts.set(n, worldPoints(groups.get(n))), pts.get(n));
+      const G = (n) => grids.get(n) || (grids.set(n, buildGrid(P(n))), grids.get(n));
+      for (const x of active) r[x.label] = nearest(P(x.a), G(x.b), cotas[x.label] ?? reach);
+      return r;
+    },
+  };
+}
+
+/**
+ * Ponto mais baixo (y de mundo, em metros) de todas as malhas do personagem, na pose atual.
+ * @param {{ group: THREE.Object3D }} character
+ */
+export function lowestPoint(character) {
+  character.group.updateMatrixWorld(true);
+  let ymin = Infinity;
+  for (const m of meshesOf(character.group)) {
+    const pos = m.geometry.getAttribute('position').array, e = m.matrixWorld.elements;
+    for (let i = 0; i < pos.length; i += 3) {
+      const y = e[1] * pos[i] + e[5] * pos[i + 1] + e[9] * pos[i + 2] + e[13];
+      if (y < ymin) ymin = y;
+    }
+  }
+  return ymin;
+}
+
+/** Há NaN/Infinity em alguma posição ou rotação do personagem? */
+export function hasNaN(group) {
+  let bad = false;
+  group.traverse((o) => { for (const v of [...o.position.toArray(), ...o.quaternion.toArray()]) if (!Number.isFinite(v)) bad = true; });
+  return bad;
+}
+
+/**
+ * Toca o clipe nos instantes `times` (segundos) e chama `onFrame(índice, tempo)` com a pose aplicada.
+ * Ao final, o personagem volta exatamente à pose em que estava.
+ * @param {{ group: THREE.Object3D }} character
+ * @param {THREE.AnimationClip} clip
+ * @param {number[]} times
+ * @param {(frame: number, time: number) => void} onFrame
+ */
+export function sweepClip(character, clip, times, onFrame) {
+  const saved = [];
+  character.group.traverse((o) => saved.push([o, o.position.clone(), o.quaternion.clone(), o.scale.clone()]));
+  const mixer = new THREE.AnimationMixer(character.group);
+  mixer.clipAction(clip).play();
+  try {
+    times.forEach((t, f) => { mixer.setTime(t); onFrame(f, t); });
+  } finally {
+    mixer.stopAllAction(); mixer.uncacheRoot(character.group);
+    for (const [o, p, q, s] of saved) { o.position.copy(p); o.quaternion.copy(q); o.scale.copy(s); }
+    character.group.updateMatrixWorld(true);
+  }
+}
+
+/**
+ * Medida extra feita a cada quadro (ex.: perna × saia no humanoide). Acusa um problema de tipo `name` quando o
+ * valor passa de `tolerance`; o resultado ganha o campo `name` com o maior valor e o quadro.
+ * @typedef {object} ValidationMeter
+ * @property {string} name nome do campo no resultado e `kind` dos problemas (ex.: 'skirt')
+ * @property {string} [pair] rótulo posto nos problemas (ex.: 'perna×saia')
+ * @property {string} [valueKey] nome do valor no campo do resultado (padrão 'value'; a saia usa 'protrusion')
+ * @property {(character: { group: THREE.Object3D }) => ({ pose: () => number } | null)} create prepara o medidor
+ *   (null = não se aplica a este personagem: o campo do resultado fica null)
+ * @property {number} tolerance quanto (m) o valor pode chegar antes de acusar
+ */
+
+/**
+ * @typedef {object} ValidationProblem
+ * @property {string} kind `ground`: corpo abaixo do chão; `parts`: duas partes do corpo (ou a arma) que estavam afastadas no repouso agora se tocam; `nan`: transformação inválida; ou o `name` de um medidor extra (ex.: `skirt`).
+ * @property {number} frame Índice do quadro (tempo = frame × step, exceto o último, que é a duração do clipe).
+ * @property {number} time Segundos.
+ * @property {number} value Metros (altura do ponto mais baixo, distância entre as partes, ou o valor do medidor); 0 para `nan`.
+ * @property {string} [pair] Rótulo do par de partes (ex.: `bracoD×cabeca`, `arma×tronco`) ou do medidor.
+ */
+
+/**
+ * @typedef {object} ValidationResult
+ * @property {string} clip Nome do clipe.
+ * @property {number} duration Segundos.
+ * @property {number} step Passo usado, em segundos.
+ * @property {number} frames Quadros medidos.
+ * @property {number} minGroundDistance Menor altura (m) do ponto mais baixo do corpo (inclui armas e acessórios) em relação ao chão (y = 0) em todo o clipe; negativo = atravessa o chão.
+ * @property {number} minGroundFrame Quadro em que isso ocorre.
+ * @property {number} finalGroundDistance Altura (m) do ponto mais baixo no último quadro (0 = apoiado no chão).
+ * @property {{ distance: number, pair: string, frame: number, time: number } | null} minPartDistance A menor distância (m) entre dois grupos em todo o clipe, com o par e o quadro; `null` se nenhum par pôde ser medido.
+ * @property {Record<string, { distance: number, frame: number, time: number }>} pairs Menor distância (m) de cada par, limitada a `reach`.
+ * @property {ValidationProblem[]} problems Quadros problemáticos, em ordem de quadro.
+ * @property {boolean} ok `problems` está vazio.
+ */
+
+/**
+ * @typedef {object} ValidationOptions
+ * @property {Pick<CollisionRules, 'groups' | 'pairs'>} [rules] grupos e pares medidos (padrão: nenhum par; só chão e NaN)
+ * @property {ValidationMeter[]} [meters] medidas extras a cada quadro
+ * @property {number} [step=1/60] passo da amostragem, em segundos
+ * @property {number} [groundTolerance=0.025] quanto (m) o corpo pode afundar no chão antes de acusar (padrão: 1 voxel)
+ * @property {number} [partLimit=0.0025] distância (m) até a qual dois grupos contam como "se tocando" (padrão: 1/10 de voxel). Só acusa
+ *   pares que estavam afastados (mais de meio voxel) no repouso: partes ligadas encostam sempre e não são problema
+ * @property {number} [reach=0.4] distâncias acima disso são registradas como o próprio alcance (m)
+ */
+
+/**
+ * Valida um clipe num personagem: toca o clipe quadro a quadro e mede a distância ao chão e entre os grupos.
+ * Não altera o personagem (a pose original é restaurada). Precisão da distância: ~meio voxel (1,25 cm).
+ * Um clipe que mexe em ossos que o personagem não tem apenas não os move.
+ *
+ * @param {{ group: THREE.Object3D }} character personagem (com `group`)
+ * @param {THREE.AnimationClip} clip
+ * @param {ValidationOptions} [options]
+ * @returns {ValidationResult & Record<string, any>} com um campo a mais por medidor (`{ [valueKey], frame, time } | null`)
+ */
+export function validateAnimation(character, clip, { rules = EMPTY_RULES, meters = [], step = 1 / 60, groundTolerance = VOXEL, partLimit = VOXEL / 10, reach = 0.4 } = {}) {
+  if (!(step > 0)) throw new RangeError('validateAnimation: step deve ser maior que 0');
+  const duration = clip.duration;
+  const times = [];
+  for (let i = 0; i * step < duration - 1e-9; i++) times.push(i * step);
+  times.push(duration);
+  const measurer = createMeasurer(character, rules);
+  const extra = meters.map((d) => ({ d, meter: d.create(character), key: d.valueKey || 'value', best: null }));
+  const pairs = {}, problems = [];
+  const rest = measurer.pose({}, reach);          // pares já encostados no repouso (juntas) não são problema
+  let minGround = Infinity, minGroundFrame = 0, finalGround = 0;
+  sweepClip(character, clip, times, (f, t) => {
+    if (hasNaN(character.group)) { problems.push({ kind: 'nan', frame: f, time: t, value: 0 }); return; }
+    const y = lowestPoint(character);
+    if (y < minGround) { minGround = y; minGroundFrame = f; }
+    finalGround = y;
+    if (y < -groundTolerance) problems.push({ kind: 'ground', frame: f, time: t, value: round4(y) });
+    const cotas = {};
+    for (const [rot, v] of Object.entries(pairs)) cotas[rot] = Math.max(partLimit, v.distance);
+    const m = measurer.pose(cotas, reach);
+    for (const [rot, v] of Object.entries(m)) {
+      if (!pairs[rot] || (v.ponto && v.distancia < pairs[rot].distance)) pairs[rot] = { distance: round4(v.distancia), frame: f, time: round4(t) };
+      if (v.ponto && v.distancia <= partLimit && rest[rot].distancia > VOXEL / 2) problems.push({ kind: 'parts', frame: f, time: t, value: round4(v.distancia), pair: rot });
+    }
+    for (const x of extra) {
+      if (!x.meter) continue;
+      const v = x.meter.pose();
+      if (!x.best || v > x.best[x.key]) x.best = { [x.key]: round4(v), frame: f, time: round4(t) };
+      if (v > x.d.tolerance) problems.push({ kind: x.d.name, frame: f, time: t, value: round4(v), pair: x.d.pair });
+    }
+  });
+  let minPart = null;
+  for (const [pair, v] of Object.entries(pairs)) if (!minPart || v.distance < minPart.distance) minPart = { distance: v.distance, pair, frame: v.frame, time: v.time };
+  problems.sort((a, b) => a.frame - b.frame);
+  const out = {
+    clip: clip.name, duration, step, frames: times.length,
+    minGroundDistance: round4(minGround), minGroundFrame, finalGroundDistance: round4(finalGround),
+    minPartDistance: minPart, pairs,
+  };
+  for (const x of extra) out[x.d.name] = x.best;
+  return Object.assign(out, { problems, ok: problems.length === 0 });
+}
+const EMPTY_RULES = { groups: new Map(), pairs: [] };
+
+// ---------- medição de vários clipes ----------
+/**
+ * Mede todos os pares a 60 quadros/s em cada clipe do personagem (ou só em `clips`).
+ * Devolve `{ repouso: { par: min }, clipes: { clipe: { par: { min, quadro, tempo, ponto } } } }` (metros).
+ * @param {{ group: THREE.Object3D, clips: Record<string, THREE.AnimationClip> }} p
+ * @param {{ rules?: Pick<CollisionRules, 'groups' | 'pairs'>, clips?: string[], reach?: number, fps?: number }} [options]
+ */
+export function measureClips(p, { rules = EMPTY_RULES, clips, reach = 0.4, fps = 60 } = {}) {
+  const measurer = createMeasurer(p, rules);
+  const out = { repouso: {}, clipes: {} };
+  const rest = measurer.pose({}, reach);
+  for (const k of Object.keys(rest)) out.repouso[k] = round4(rest[k].distancia);
+  for (const name of clips || Object.keys(p.clips)) {
+    const clip = p.clips[name];
+    if (!clip) continue;
+    const n = Math.floor(clip.duration * fps), res = {};
+    const times = Array.from({ length: n + 1 }, (_, f) => Math.min(f / fps, clip.duration - 1e-6));
+    sweepClip(p, clip, times, (f, t) => {
+      // a cota é o menor valor já visto: só interessa uma pose que o melhore (poda bem mais rápida)
+      const cotas = {}; for (const [rot, v] of Object.entries(res)) cotas[rot] = v.min;
+      const m = measurer.pose(cotas, reach);
+      for (const [rot, v] of Object.entries(m)) if (!res[rot] ? true : (v.ponto && v.distancia < res[rot].min)) res[rot] = { min: round4(v.distancia), quadro: f, tempo: round4(t), ponto: v.ponto };
+    });
+    out.clipes[name] = res;
+  }
+  return out;
+}
