@@ -153,7 +153,7 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
    * tudo estar resolvido e desenhado: um erro na definição deixa o personagem como estava.
    */
   function sync(sk, parts, src) {
-    const meshes = [], touched = new Set();
+    const meshes = [], touched = new Set(), moves = new Set();
     let shapeChanged = false;
     /** @type {Map<THREE.Object3D, THREE.Object3D | null>} último filho já posto em cada pai */ const last = new Map();
     const alive = new Set();
@@ -175,7 +175,7 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
         if (!oldQ.equals(q)) b.quaternion.copy(q);
       }
       rest.set(b, pos); restRotation.set(b, q);
-      if (entered || moved) { meshes.push((entered ? '+' : '~') + pathTo(b)); touched.add(d.name); shapeChanged = true; }
+      if (entered || moved) { moves.add(b); meshes.push((entered ? '+' : '~') + pathTo(b)); touched.add(d.name); shapeChanged = true; }
 
       // malha: só muda se o conteúdo (voxels e cores) mudou
       const part = parts.get(d.name);
@@ -225,7 +225,7 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
       bones.delete(name); owned.delete(b); rest.delete(b); restRotation.delete(b); spareBones.set(name, b);
     }
     sockets = sk.sockets; collision = sk.collision;
-    return { meshes, parts: [...touched], shapeChanged };
+    return { meshes, parts: [...touched], shapeChanged, moves };
   }
 
   /** Aplica uma configuração normalizada. */
@@ -248,6 +248,15 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
     }
     root.updateMatrixWorld(true);
     return { fields, ...r };
+  }
+
+  /**
+   * O AnimationMixer guarda a pose que cada osso tinha ao começar a tocar (volta a ela ao parar, e mistura com ela num
+   * fade). Nos ossos que mudaram de lugar, essa pose passa a ser a de repouso nova.
+   */
+  function refreshMixer(mixer, moved) {
+    const active = (/** @type {any} */ (mixer)._bindings || []).filter((b) => moved.has(b.binding.node));
+    if (active.length) atRest(() => active.forEach((b) => b.saveOriginalState()));
   }
 
   apply(rig.normalize(input, warnings), sources);
@@ -278,6 +287,7 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
       const r = apply(rig.normalize({ ...cfg, ...values }, options.warnings), options.sources);
       const changedClips = changedClipNames(previousClips, clips);
       const actions = options.mixer && changedClips.length ? swapClipActions(options.mixer, previousClips, clips, root) : null;
+      if (options.mixer) refreshMixer(options.mixer, r.moves);
       return { fields: r.fields, parts: r.parts, meshes: r.meshes, clipsChanged: changedClips.length > 0, changedClips, clips, previousClips, actions, ms: performance.now() - t0 };
     },
     dispose() {

@@ -208,6 +208,14 @@ console.log('troca de peças');
     c.dispose();
     if (cache) { const s = cache.stats(); assert.deepEqual([s.geometries.entries, s.geometries.references, s.clips.sets, s.clips.unique], [0, 0, 0, 0]); }
   }
+  {   // pernas mais altas com a animação tocando: ao parar, a criatura fica na altura nova
+    const c = R.buildRig(LAGARTO), mixer = new THREE.AnimationMixer(c.group), alto = 14 * S;
+    mixer.clipAction(c.clips.Wag).play(); mixer.update(0.5);
+    c.setPart('body', { size: 'large' }, { mixer });
+    mixer.update(0); perto(osso(c, 'Corpo').position.y, alto + 0.025, 1e-6);
+    mixer.stopAllAction(); perto(osso(c, 'Corpo').position.y, alto, 1e-9);
+    assert.equal(impressao(c), impressao(R.buildRig(LAGARTO, { size: 'large' })));
+  }
   const c = R.buildRig(LAGARTO), h = impressao(c);
   const d = definicao(); d.bones[0].draw = (v, { cfg, colors }) => { if (cfg.crest) throw new Error('falhou'); v.box(0, 0, 0, 1, 1, 1, colors.skin); };
   const f = R.buildRig(R.defineRig(d)), hf = impressao(f);
