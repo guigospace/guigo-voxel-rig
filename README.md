@@ -244,4 +244,4 @@ npm run tipos       # gera tipos/
 npm run testar:ts   # consumo em TypeScript
 ```
 
-Licença: ainda não definida (`UNLICENSED`).
+Licença: MIT. Veja o arquivo [LICENSE](LICENSE).
