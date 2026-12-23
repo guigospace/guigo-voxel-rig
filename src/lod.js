@@ -164,10 +164,35 @@ function mergeSkinned(parts) {
   return geo;
 }
 
-/** Reduz os voxels de um osso; uma parte fina que sumiria inteira é reduzida sem limite de ocupação. */
+/**
+ * Reduz os voxels de um osso sem deixar sumir as partes finas (canelas, dedos, antenas): numa coluna de blocos que
+ * ficaria vazia ao longo de um eixo, embora o modelo tenha voxels ali, entra o bloco mais ocupado.
+ */
 function reduced(B, f) {
-  let R = B.reduce(f);
-  if (!R.cells.size && B.cells.size) R = B.reduce(f, 1e-9);
+  const R = B.reduce(f);
+  /** @type {Map<string, number>} */ const count = new Map();   // voxels de cada bloco
+  for (const { x, y, z } of B.cells.values()) {
+    const k = Math.floor(x / f) + ',' + Math.floor(y / f) + ',' + Math.floor(z / f);
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  const kept = [new Set(), new Set(), new Set()];   // camadas ocupadas em x, y e z
+  const keep = (c) => c.forEach((v, axis) => kept[axis].add(v));
+  for (const { x, y, z } of R.cells.values()) keep([x, y, z]);
+  /** @type {Voxels | undefined} */ let loose;
+  for (let axis = 0; axis < 3; axis++) {
+    /** @type {Map<number, { c: number[], n: number }[]>} */ const missing = new Map();
+    for (const [k, n] of count) {
+      const c = k.split(',').map(Number);
+      if (kept[axis].has(c[axis])) continue;
+      if (!missing.has(c[axis])) missing.set(c[axis], []);
+      missing.get(c[axis]).push({ c, n });
+    }
+    for (const blocks of missing.values()) {
+      const most = Math.max(...blocks.map((b) => b.n));
+      loose ||= B.reduce(f, 1e-9);
+      for (const { c, n } of blocks) if (n === most) { const v = loose.get(c[0], c[1], c[2]); R.set(c[0], c[1], c[2], v.color, v.glow); keep(c); }
+    }
+  }
   return R;
 }
 

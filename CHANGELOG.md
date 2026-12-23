@@ -2,13 +2,14 @@
 
 ## 0.3.0 — 23/12/2026
 
-Só acrescenta (tarefa 3d): o que usa a 0.2.0 continua igual.
+Só acrescenta (tarefa 3d): o que usa a 0.2.0 continua igual, menos os níveis reduzidos do LOD (abaixo).
 
 - `guigo-voxel-rig/basic-weapons`: as 10 armas básicas, com os mesmos voxels do criador de personagens. Só registra as que
   ainda não existem; o módulo principal não as importa.
 - `defineRig` / `buildRig`: campo `weapons` na configuração (uma arma por encaixe), `character.weapons`, `weapons` no
   contexto das fábricas de clipes, grupos de colisão `arma_<encaixe>` e `collision.weapons` na definição.
 - `normalizeSocketWeapons`; `offset` nas poses de arquétipo e `mountOffset`.
+- LOD: partes finas (canelas, dedos, antenas) não somem mais nos níveis reduzidos.
 - Margem de colisão das armas: `registerPair(…, { weapon: true })`, `weaponDepthMeter`, `judgeWeapon`, `WEAPON_MARGIN`.
 
 ## 0.2.0 — 23/12/2026

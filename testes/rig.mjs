@@ -308,6 +308,18 @@ console.log('LOD');
   R.buildCharacterLOD((o) => { const d = cachorro({}, o); o.sources.set(d.group.children[0].children[0].geometry, { kind: 'esfera', raio: 3 }); return d; },
     { cache: false, voxelize: (src, B) => { voxelizado.push(src.kind); B.set(0, 0, 0, 'FFFFFF'); } });
   assert.deepEqual(voxelizado, ['esfera']);   // uma vez por osso (os níveis reduzem os mesmos voxels)
+  // uma canela de 1 voxel presa a uma coxa grossa continua em todos os níveis, do mesmo comprimento
+  const perna = new Voxels(); perna.box(0, 0, 0, 4, 8, 4, '884422'); perna.box(1, -16, 1, 2, 0, 2, '884422');
+  const fina = R.buildCharacterLOD((o) => {
+    const group = new THREE.Group(), osso = new THREE.Group(), g = perna.geometry({ size: 0.025, origin: 'none' });
+    osso.name = 'Perna'; group.add(osso); osso.add(new THREE.Mesh(g)); o.sources.set(g, { kind: 'voxels', voxels: perna, key: 'perna' });
+    return { group };
+  }, { cache: false, distances: [10, 30] });
+  for (const n of ['LOD1', 'LOD2']) {
+    const pos = fina.group.getObjectByName(n).geometry.getAttribute('position'), alturas = new Set();
+    for (let i = 0; i < pos.count; i++) alturas.add(Math.round(pos.getY(i) / 0.025));
+    assert.equal(Math.min(...alturas), -16, n + ': a parte fina sumiu');
+  }
   ok('buildCharacterLOD: níveis, troca por distância, refeito na troca de peças, voxelize de fontes próprias');
 }
 
