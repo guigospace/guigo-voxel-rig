@@ -15,6 +15,7 @@ O que o rig oferece:
 | `sockets` | **encaixes nomeados**: osso + posição + orientação + tipo (`hand`, `mouth`, `tail`, `back`, `belt`…) |
 | `archetypes` | arquétipos de arma (envelope, pegada, pontos) e a **pose de cada arquétipo por tipo de encaixe** |
 | `weapons` | registro e validação de armas, malha da arma, encaixe de armas em encaixes nomeados |
+| `basic-weapons` | **as 10 armas básicas desenhadas**, uma por arquétipo (só no subcaminho: quem quer importa) |
 | `validation` | colisão entre grupos de malhas e contato com o chão durante uma animação, com regras próprias de cada esqueleto |
 | `cache` | cache por parte (geometrias com contagem de referências) e clipes compartilhados |
 | `lod` | níveis de detalhe por personagem (uma malha reduzida por nível, presa aos mesmos ossos) |
@@ -33,12 +34,12 @@ O rig depende só do motor e de three, os dois como `peerDependencies` (fica uma
 "dependencies": {
   "three": "0.187.0",
   "guigo-voxel-engine": "github:guigospace/guigo-voxel-engine#v0.3.0",
-  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.2.0"
+  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.3.0"
 }
 ```
 
 Enquanto o repositório do GitHub não existe, use o repositório local:
-`"guigo-voxel-rig": "git+file:///C:/Users/guilh/Projetos/guigo-voxel-rig#v0.2.0"`.
+`"guigo-voxel-rig": "git+file:///C:/Users/guilh/Projetos/guigo-voxel-rig#v0.3.0"`.
 
 Cada módulo também tem um subcaminho próprio (`guigo-voxel-rig/sockets`, `guigo-voxel-rig/weapons`…); os tipos
 (`.d.ts`, gerados por `tsc`) estão em `tipos/`.
@@ -154,8 +155,30 @@ mountWeapons(cachorro.group, ENCAIXES, { boca: { id: 'sword1H' }, cauda: { id: '
 
 `mountWeapons` cria (ou reaproveita) o nó de cada encaixe, na posição e orientação dele, e pendura a malha da arma
 girada pela pose do arquétipo para o tipo do encaixe. Uma arma cujo arquétipo não tem pose para o tipo é ignorada,
-com aviso. O nó que sai volta depois como o mesmo objeto (o `AnimationMixer` liga as trilhas pelo nome). As armas
-básicas desenhadas (os voxels de cada arquétipo) ficam no criador de personagens.
+com aviso. O nó que sai volta depois como o mesmo objeto (o `AnimationMixer` liga as trilhas pelo nome). `offset`
+(voxels, no sistema do encaixe) numa pose desloca a pegada em relação ao encaixe.
+
+As armas básicas desenhadas ficam num subcaminho à parte, que o módulo principal não importa:
+
+```js
+import 'guigo-voxel-rig/basic-weapons';                         // registra as 10 (só as que ainda não existem)
+import { BASIC_WEAPONS } from 'guigo-voxel-rig/basic-weapons';   // as definições
+```
+
+### Armas na configuração
+
+Todo rig de `defineRig` aceita o campo `weapons` na configuração, uma arma por encaixe:
+
+```js
+const p = buildRig(LAGARTO, { weapons: { boca: { id: 'sword1H', color1: 'C8CED6' }, cauda: 'macaEspinhos' } });
+p.updateConfig({ weapons: { boca: { id: 'dagger' } } }, { mixer });   // troca a lista toda; os clipes são refeitos
+p.weapons.boca;                                                       // a malha
+```
+
+`normalize` grava o arquétipo junto (`{ id, archetype, color1, color2, seed }`): se a arma não estiver registrada ao
+reabrir o JSON, vale a básica do arquétipo; sem ela, ou num encaixe que não a aceita, o encaixe fica vazio, com aviso.
+Desarmado, o campo não existe. As fábricas de clipes recebem `weapons` (encaixe → `{ archetype, type, node, envelope,
+points }`, sem cores nem id) e podem girar o nó da arma: `p: { [weapons.boca.node]: [0, 20, 0] }`.
 
 ## Animações
 
@@ -194,6 +217,13 @@ const r = validateAnimation(cachorro, cachorro.clips.Attack, { rules: regras, st
 
 Medidas extras por quadro entram por `meters` (o humanoide mede perna × saia assim).
 
+**Armas da configuração**: cada uma vira o grupo `arma_<encaixe>` (e sai dos grupos do corpo) e é medida contra os
+grupos de `collision.weapons` da definição (padrão: todos, menos o que segura a arma) e contra o chão (`chao`). Nesses
+pares (`weapon: true`) vale a margem das armas (`WEAPON_MARGIN`): até 1 voxel de profundidade, em quadros isolados (0,1
+s). Fora dela, `validateAnimation` acusa um problema `weapon`; o pior de cada par fica em `r.weapons`. O jogo acrescenta
+os seus: `p.collision.registerPair('arma_boca', 'patas', undefined, { weapon: true })` (as regras são refeitas em
+`updateConfig`: registre de novo depois de uma troca).
+
 ## Cache, LOD e troca de peças
 
 - `characterCache()` / `sharedCharacterCache()`: `cache.geometries.get(chave, criar)` divide geometrias por conteúdo
@@ -209,7 +239,7 @@ Medidas extras por quadro entram por `meters` (o humanoide mede perna × saia as
 
 ```
 npm install
-npm run testar      # testes em Node: módulos (rig.mjs) e defineRig/buildRig (esqueleto.mjs)
+npm run testar      # testes em Node: módulos (rig.mjs), defineRig/buildRig (esqueleto.mjs) e armas (armas.mjs)
 npm run tipos       # gera tipos/
 npm run testar:ts   # consumo em TypeScript
 ```

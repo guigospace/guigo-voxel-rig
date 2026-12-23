@@ -8,6 +8,7 @@ import {
   defineRig, buildRig, chainPose, findCoplanarFaces, onlyBones, type Rig, type RigDefinition, type RigCharacter, type RigSwapResult,
 } from 'guigo-voxel-rig';
 import { socketPosition } from 'guigo-voxel-rig/sockets';
+import { BASIC_WEAPONS, registerBasicWeapons } from 'guigo-voxel-rig/basic-weapons';
 import { Voxels } from 'guigo-voxel-engine';
 
 interface DogContext extends BaseClipContext { tailLength: number }
@@ -65,3 +66,11 @@ const comNiveis = buildCharacterLOD((o) => buildRig(cobra, {}, o), { distances: 
 comNiveis.updateConfig({ n: 2 }); comNiveis.lod.update(new THREE.Vector3());
 console.log(troca.changedClips, altura, findCoplanarFaces(c).length, cobra.fields.n.label);
 console.log(fabricas, presas, onde, r.ok, lod.level, trocas.size, n, lidos);
+
+// armas na configuração
+registerBasicWeapons();
+c.updateConfig({ weapons: { cauda: { id: BASIC_WEAPONS[0].id } } });
+const malhaDaArma: THREE.Mesh | undefined = c.weapons.cauda;
+c.collision.registerPair('arma_cauda', 'cabeca', undefined, { weapon: true });
+const fundo: number | undefined = validateAnimation(c, c.clips.Idle, { rules: c.collision }).weapons?.['arma_cauda×cabeca'].depth;
+console.log(malhaDaArma, fundo);

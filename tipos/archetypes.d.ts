@@ -52,6 +52,15 @@ export function canMount(a: Archetype, type: string): boolean;
  * @returns {MountAxes}
  */
 export function mountForSide(a: Archetype, side: "right" | "left", type?: string): MountAxes;
+/**
+ * Deslocamento (voxels, no sistema do encaixe) da pegada da arma para um lado: o `offset` da pose, espelhado em X no
+ * lado oposto ao dela.
+ * @param {Archetype} a
+ * @param {'right' | 'left'} side
+ * @param {string} [type] tipo de encaixe (padrão 'hand')
+ * @returns {Vec3}
+ */
+export function mountOffset(a: Archetype, side: "right" | "left", type?: string): Vec3;
 /** @type {Record<string, Archetype>} */
 export const ARCHETYPES: Record<string, Archetype>;
 /** Lista dos ids de arquétipo, na ordem da interface (registerArchetype acrescenta no fim). */
@@ -75,6 +84,11 @@ export type SocketPose = {
      * de `hands` do arquétipo ('left' se hands = 'left', senão 'right')
      */
     side?: "right" | "left";
+    /**
+     * deslocamento da arma em voxels, no sistema do encaixe (padrão 0): a pegada fica nesse ponto
+     * em vez da origem do encaixe. Ex.: nas costas, para a ponta do cabo ficar no encaixe. Espelhado em X no outro lado
+     */
+    offset?: Vec3;
 };
 export type Archetype = {
     id: string;

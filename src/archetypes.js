@@ -38,6 +38,8 @@ import { isVec3 } from './common.js';
  * @property {MountAxes} mount eixos da arma no sistema do encaixe (do lado `side`)
  * @property {'right' | 'left'} [side] lado para o qual `mount` foi escrito (no outro, espelha em X). Padrão: o lado
  *   de `hands` do arquétipo ('left' se hands = 'left', senão 'right')
+ * @property {Vec3} [offset] deslocamento da arma em voxels, no sistema do encaixe (padrão 0): a pegada fica nesse ponto
+ *   em vez da origem do encaixe. Ex.: nas costas, para a ponta do cabo ficar no encaixe. Espelhado em X no outro lado
  */
 
 /**
@@ -172,6 +174,7 @@ export function validateArchetype(a) {
   if (!a.sockets || typeof a.sockets !== 'object' || !Object.keys(a.sockets).length) errors.push('sem poses de encaixe (sockets: { tipo: { mount } })');
   else for (const [type, pose] of Object.entries(a.sockets)) {
     if (!pose || !isMount(pose.mount)) errors.push(`pose "${type}": mount inválido (eixos x, y, z unitários e perpendiculares, z = x × y)`);
+    if (pose && pose.offset !== undefined && !isVec3(pose.offset)) errors.push(`pose "${type}": deslocamento (offset) inválido`);
     if (pose && pose.side !== undefined && pose.side !== 'right' && pose.side !== 'left') errors.push(`pose "${type}": lado deve ser 'right' ou 'left'`);
   }
   if (!isBox(a.grip)) errors.push('pegada (grip) inválida');
@@ -213,6 +216,7 @@ export function setArchetypePose(id, type, pose) {
   const a = ARCHETYPES[id];
   if (!a) throw new Error(`arquétipo inexistente: "${id}"`);
   if (pose && !isMount(pose.mount)) throw new Error(`pose "${type}" de ${id}: mount inválido (eixos x, y, z unitários e perpendiculares, z = x × y)`);
+  if (pose && pose.offset !== undefined && !isVec3(pose.offset)) throw new Error(`pose "${type}" de ${id}: deslocamento (offset) inválido`);
   a.sockets = { ...a.sockets };
   if (pose) a.sockets[type] = pose; else delete a.sockets[type];
   if (type === 'hand') a.mount = pose ? pose.mount : undefined;
@@ -248,4 +252,18 @@ export function mountForSide(a, side, type = 'hand') {
   const S = (v) => /** @type {Vec3} */ ([-v[0], v[1], v[2]]);
   const nx = S(x);
   return { x: /** @type {Vec3} */ ([-nx[0], -nx[1], -nx[2]]), y: S(y), z: S(z) };
+}
+
+/**
+ * Deslocamento (voxels, no sistema do encaixe) da pegada da arma para um lado: o `offset` da pose, espelhado em X no
+ * lado oposto ao dela.
+ * @param {Archetype} a
+ * @param {'right' | 'left'} side
+ * @param {string} [type] tipo de encaixe (padrão 'hand')
+ * @returns {Vec3}
+ */
+export function mountOffset(a, side, type = 'hand') {
+  const pose = a.sockets && a.sockets[type], [x, y, z] = (pose && pose.offset) || [0, 0, 0];
+  const own = (pose && pose.side) || (a.hands === 'left' ? 'left' : 'right');
+  return [side === own ? x : -x, y, z];
 }

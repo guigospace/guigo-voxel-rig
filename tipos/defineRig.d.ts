@@ -176,6 +176,36 @@ export type RigClipContext = {
      * todos os ossos ganham trilha, e as rotações das chaves somam à de repouso
      */
     clip: import("./animations.js").ClipBuilder;
+    /**
+     * armas da configuração, por encaixe (vazio = desarmado). Os nós delas
+     * também ganham trilha em todos os clipes: gire a arma no encaixe com `p: { [weapons.boca.node]: [rx, ry, rz] }`
+     */
+    weapons: Record<string, RigClipWeapon>;
+};
+/**
+ * O que uma fábrica sabe da arma de um encaixe (nada de cores nem do id: armas do mesmo arquétipo dividem os clipes).
+ */
+export type RigClipWeapon = {
+    archetype: string;
+    /**
+     * tipo do encaixe
+     */
+    type: string;
+    /**
+     * nome do nó da arma (filho do osso do encaixe)
+     */
+    node: string;
+    /**
+     * caixa máxima do arquétipo, em voxels, no sistema da arma
+     */
+    envelope: {
+        min: Vec3;
+        max: Vec3;
+    };
+    /**
+     * pontos da arma (voxels)
+     */
+    points: Record<string, Vec3>;
 };
 export type RigClipFactory = {
     create: (ctx: RigClipContext) => Record<string, import("three").AnimationClip>;
@@ -210,11 +240,14 @@ export type RigDefinition = {
      */
     sockets?: RigValue<import("./sockets.js").SocketDefinition[]>;
     /**
-     * pairs: [a, b] ou [a, b, rótulo]
+     * pairs: [a, b] ou
+     * [a, b, rótulo]; weapons: grupos medidos contra as armas da configuração (padrão: todos). O grupo que contém o encaixe
+     * da arma nunca é medido contra ela
      */
     collision?: {
         groups: Record<string, RigCollisionGroup>;
         pairs?: string[][];
+        weapons?: string[];
     };
     clips?: RigClipFactory[];
 };
@@ -243,6 +276,10 @@ export type ResolvedRig = {
     chains: Record<string, string[]>;
     sockets: readonly import("./sockets.js").SocketDefinition[];
     collision: import("./validation.js").CollisionRules;
+    /**
+     * armas da configuração, por encaixe
+     */
+    weapons: Record<string, RigClipWeapon>;
 };
 /**
  * Rig pronto para montar (resultado de defineRig).

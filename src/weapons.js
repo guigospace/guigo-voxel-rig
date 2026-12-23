@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import { S } from './common.js';
-import { ARCHETYPES, mountForSide, canMount } from './archetypes.js';
+import { ARCHETYPES, mountForSide, mountOffset, canMount } from './archetypes.js';
 import { weaponVoxelMesh } from './weaponMesh.js';
 import { socketNode, socketPosition, socketQuaternion } from './sockets.js';
 
@@ -190,6 +190,54 @@ export function mountQuaternion(a, side, type = 'hand') {
   return new THREE.Quaternion().setFromRotationMatrix(m);
 }
 
+/** Cor RRGGBB válida (com ou sem #), em maiúsculas; senão null. */
+const weaponColor = (v) => (typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v) ? v.replace('#', '').toUpperCase() : null);
+
+/**
+ * Arma de um encaixe na configuração (JSON). `archetype` é gravado por normalizeSocketWeapons: se a arma não estiver
+ * registrada ao reabrir, vale a básica do arquétipo.
+ * @typedef {SocketItem & { archetype?: string }} SocketWeapon
+ */
+
+/**
+ * Completa e corrige o campo `weapons` de uma configuração: `{ encaixe: { id, archetype, color1, color2, seed } | id | null }`.
+ * Arma não registrada vira a básica do arquétipo salvo (ou do id, se ele for o de um arquétipo); sem ela, o encaixe fica
+ * vazio. Também ficam vazios os encaixes que não existem e os que não aceitam o arquétipo. Tudo com aviso.
+ * @param {Record<string, SocketWeapon | string | null | undefined> | null | undefined} weapons
+ * @param {readonly SocketDefinition[]} sockets encaixes do personagem
+ * @param {string[]} [warnings] se dado, recebe os avisos (senão eles vão para console.warn)
+ * @returns {Record<string, SocketWeapon & { archetype: string }>} na ordem dos encaixes, só os ocupados
+ */
+export function normalizeSocketWeapons(weapons, sockets, warnings) {
+  const warn = (m) => (warnings ? warnings.push(m) : console.warn('[armas] ' + m));
+  if (!weapons) return {};
+  if (typeof weapons !== 'object' || Array.isArray(weapons)) { warn('weapons deve ser { encaixe: { id } }: ignorado'); return {}; }
+  const lost = Object.keys(weapons).filter((n) => weapons[n] && !sockets.some((s) => s.name === n));
+  if (lost.length) warn(`encaixe inexistente: ${lost.join(', ')} (há: ${sockets.map((s) => s.name).join(', ') || 'nenhum'}); sem arma`);
+  const out = {};
+  for (const socket of sockets) {
+    const raw = Object.prototype.hasOwnProperty.call(weapons, socket.name) ? weapons[socket.name] : null;
+    if (!raw) continue;
+    const it = typeof raw === 'string' ? { id: raw } : raw;
+    let def = typeof it.id === 'string' ? WEAPONS.get(it.id) : undefined;
+    if (!def) {
+      const arch = it.archetype || it.id;
+      def = basicWeapon(arch);
+      if (!def) { warn(`arma "${it.id}" não registrada e arquétipo "${it.archetype || '?'}" sem arma básica: ${socket.name} sem arma`); continue; }
+      warn(`arma "${it.id}" não registrada: usando a básica "${def.id}" (${def.archetype}) em ${socket.name}`);
+    }
+    if (!canMount(ARCHETYPES[def.archetype], socket.type)) { warn(`${def.id} (${def.archetype}) não vai no encaixe ${socket.name} (${socket.type}): sem arma`); continue; }
+    const w = out[socket.name] = /** @type {any} */ ({ id: def.id, archetype: def.archetype });
+    for (const k of ['color1', 'color2']) {
+      if (!it[k]) continue;   // vazio = cor padrão da arma
+      const c = weaponColor(it[k]);
+      if (c) w[k] = c; else warn(`${socket.name}, ${k} = ${JSON.stringify(it[k])}: não é uma cor (use RRGGBB)`);
+    }
+    if (Number.isFinite(it.seed)) w.seed = it.seed;
+  }
+  return out;
+}
+
 /** @type {WeakMap<THREE.Object3D, Record<string, THREE.Object3D>>} nós de encaixe guardados, por personagem */
 const SPARE_NODES = new WeakMap();
 
@@ -248,6 +296,7 @@ export function mountWeapons(group, sockets, items = {}, { bake = 0, warnings } 
     node.quaternion.copy(socketQuaternion(socket)); node.scale.set(1, 1, 1);
     node.position.copy(socketPosition(socket, bone));
     mesh.quaternion.copy(mountQuaternion(a, side, socket.type));
+    mesh.position.fromArray(mountOffset(a, side, socket.type)).multiplyScalar(S);
     mesh.userData.side = side;
     node.add(mesh); bone.add(node);
     out[socket.name] = mesh;

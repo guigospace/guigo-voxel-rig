@@ -67,6 +67,23 @@ export function createWeapon(id: string, options?: WeaponBuildOptions): {
  */
 export function mountQuaternion(a: Archetype, side: "right" | "left", type?: string): THREE.Quaternion;
 /**
+ * Arma de um encaixe na configuração (JSON). `archetype` é gravado por normalizeSocketWeapons: se a arma não estiver
+ * registrada ao reabrir, vale a básica do arquétipo.
+ * @typedef {SocketItem & { archetype?: string }} SocketWeapon
+ */
+/**
+ * Completa e corrige o campo `weapons` de uma configuração: `{ encaixe: { id, archetype, color1, color2, seed } | id | null }`.
+ * Arma não registrada vira a básica do arquétipo salvo (ou do id, se ele for o de um arquétipo); sem ela, o encaixe fica
+ * vazio. Também ficam vazios os encaixes que não existem e os que não aceitam o arquétipo. Tudo com aviso.
+ * @param {Record<string, SocketWeapon | string | null | undefined> | null | undefined} weapons
+ * @param {readonly SocketDefinition[]} sockets encaixes do personagem
+ * @param {string[]} [warnings] se dado, recebe os avisos (senão eles vão para console.warn)
+ * @returns {Record<string, SocketWeapon & { archetype: string }>} na ordem dos encaixes, só os ocupados
+ */
+export function normalizeSocketWeapons(weapons: Record<string, SocketWeapon | string | null | undefined> | null | undefined, sockets: readonly SocketDefinition[], warnings?: string[]): Record<string, SocketWeapon & {
+    archetype: string;
+}>;
+/**
  * O que prender num encaixe.
  * @typedef {object} SocketItem
  * @property {string} id arma registrada
@@ -91,6 +108,13 @@ export function mountWeapons(group: THREE.Object3D, sockets: readonly SocketDefi
     bake?: number;
     warnings?: string[];
 }): Record<string, THREE.Mesh | null>;
+/**
+ * Arma de um encaixe na configuração (JSON). `archetype` é gravado por normalizeSocketWeapons: se a arma não estiver
+ * registrada ao reabrir, vale a básica do arquétipo.
+ */
+export type SocketWeapon = SocketItem & {
+    archetype?: string;
+};
 /**
  * O que prender num encaixe.
  */

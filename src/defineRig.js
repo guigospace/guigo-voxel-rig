@@ -31,6 +31,8 @@ import { S, isVec3 } from './common.js';
 import { clipBuilder, createClipRegistry } from './animations.js';
 import { defineSockets } from './sockets.js';
 import { boneGroup, collisionRules, onlyBones } from './validation.js';
+import { ARCHETYPES } from './archetypes.js';
+import { normalizeSocketWeapons, weaponDefinition, weaponPoints } from './weapons.js';
 
 /** @typedef {[number, number, number]} Vec3 */
 /** @typedef {import('guigo-voxel-engine').Voxels} Voxels */
@@ -118,6 +120,18 @@ import { boneGroup, collisionRules, onlyBones } from './validation.js';
  * @property {Record<string, string[]>} chains ossos de cada cadeia, da base à ponta (cadeia ausente: lista vazia)
  * @property {import('./animations.js').ClipBuilder} clip ligado ao osso raiz (x, y, z das chaves o deslocam, em metros);
  *   todos os ossos ganham trilha, e as rotações das chaves somam à de repouso
+ * @property {Record<string, RigClipWeapon>} weapons armas da configuração, por encaixe (vazio = desarmado). Os nós delas
+ *   também ganham trilha em todos os clipes: gire a arma no encaixe com `p: { [weapons.boca.node]: [rx, ry, rz] }`
+ */
+
+/**
+ * O que uma fábrica sabe da arma de um encaixe (nada de cores nem do id: armas do mesmo arquétipo dividem os clipes).
+ * @typedef {object} RigClipWeapon
+ * @property {string} archetype
+ * @property {string} type tipo do encaixe
+ * @property {string} node nome do nó da arma (filho do osso do encaixe)
+ * @property {{ min: Vec3, max: Vec3 }} envelope caixa máxima do arquétipo, em voxels, no sistema da arma
+ * @property {Record<string, Vec3>} points pontos da arma (voxels)
  */
 
 /**
@@ -140,7 +154,9 @@ import { boneGroup, collisionRules, onlyBones } from './validation.js';
  * @property {(RigBone | RigChain)[]} bones
  * @property {RigValue<import('./sockets.js').SocketDefinition[]>} [sockets] encaixes (`bone` aceita 'Cauda:last'). Um
  *   encaixe num osso que não existe nesta configuração (`when`, cadeia curta) é omitido
- * @property {{ groups: Record<string, RigCollisionGroup>, pairs?: string[][] }} [collision] pairs: [a, b] ou [a, b, rótulo]
+ * @property {{ groups: Record<string, RigCollisionGroup>, pairs?: string[][], weapons?: string[] }} [collision] pairs: [a, b] ou
+ *   [a, b, rótulo]; weapons: grupos medidos contra as armas da configuração (padrão: todos). O grupo que contém o encaixe
+ *   da arma nunca é medido contra ela
  * @property {RigClipFactory[]} [clips]
  */
 
@@ -165,6 +181,7 @@ import { boneGroup, collisionRules, onlyBones } from './validation.js';
  * @property {Record<string, string[]>} chains
  * @property {readonly import('./sockets.js').SocketDefinition[]} sockets
  * @property {import('./validation.js').CollisionRules} collision
+ * @property {Record<string, RigClipWeapon>} weapons armas da configuração, por encaixe
  */
 
 /**
@@ -342,6 +359,7 @@ export function defineRig(def) {
     if (!Array.isArray(refs) || !refs.length) { errors.push(`grupo de colisão "${name}": use uma lista de ossos, { only: [...] } ou uma função`); continue; }
     for (const ref of refs) { const p = chainNames.has(ref) ? null : refProblem(ref); if (p) errors.push(`grupo de colisão "${name}": ${p}`); }
   }
+  for (const g of collision.weapons || []) if (!(g in (collision.groups || {}))) errors.push(`colisão das armas: grupo "${g}" não existe`);
   for (const p of collision.pairs || []) {
     if (!Array.isArray(p) || p.length < 2) { errors.push('par de colisão: use [grupoA, grupoB]'); continue; }
     for (const g of p.slice(0, 2)) if (!(g in (collision.groups || {}))) errors.push(`par de colisão ${p[0]}×${p[1]}: grupo "${g}" não existe`);
@@ -355,13 +373,25 @@ export function defineRig(def) {
   const uid = nextUid++;
   let revision = 0;
 
+  /** O campo `weapons` (armas por encaixe) vale para todo rig, a não ser que ele declare um campo com esse nome. */
+  const armable = !('weapons' in fields);
+
   function normalize(input = {}, warnings) {
+    const out = normalizeFields(input, warnings), asked = armable && input && /** @type {any} */ (input).weapons;
+    if (asked) {
+      const w = normalizeSocketWeapons(asked, resolveFields(out).sockets, warnings);
+      if (Object.keys(w).length) out.weapons = w;   // desarmado: o campo não existe
+    }
+    return out;
+  }
+
+  function normalizeFields(input, warnings) {
     const warn = (t) => (warnings ? warnings.push(t) : console.warn(`[${def.id}] ${t}`));
     const src = input || {}, out = { ...defaults };
     if (src.type !== undefined && src.type !== def.id) warn(`a configuração é do tipo "${src.type}"; usada como "${def.id}"`);
     if (typeof src.name === 'string' && src.name) out.name = src.name;
     for (const [k, v] of Object.entries(src)) {
-      if (FREE_FIELDS.includes(k) || v === undefined) continue;
+      if (FREE_FIELDS.includes(k) || v === undefined || (armable && k === 'weapons')) continue;
       const f = fields[k];
       if (!f) { warn(`campo desconhecido "${k}": ignorado`); continue; }
       const r = fieldValue(f, v);
@@ -380,7 +410,35 @@ export function defineRig(def) {
   };
 
   function resolve(input) {
-    const cfg = normalize(input, []);
+    const cfg = normalizeFields(input, []), sk = resolveFields(cfg), asked = armable && input && input.weapons;
+    if (!asked) return sk;
+    const w = normalizeSocketWeapons(asked, sk.sockets, []);
+    if (!Object.keys(w).length) return sk;
+    cfg.weapons = w;
+    const nodes = new Set();
+    for (const s of sk.sockets) if (w[s.name]) {
+      const a = ARCHETYPES[w[s.name].archetype];
+      sk.weapons[s.name] = { archetype: a.id, type: s.type, node: s.node, envelope: a.envelope, points: weaponPoints(weaponDefinition(w[s.name].id)) };
+      nodes.add(s.node);
+    }
+    // colisão: as armas saem dos grupos do corpo e entram em grupos próprios (arma_<encaixe>)
+    const parentOf = new Map(sk.bones.map((b) => [b.name, b.parent]));
+    const own = [...sk.collision.groups];
+    for (const [name, g] of own) sk.collision.registerGroup(name, (mesh, path, segs) => !segs.some((x) => nodes.has(x)) && g(mesh, path, segs));
+    for (const s of sk.sockets) if (w[s.name]) {
+      const group = 'arma_' + s.name, chain = [];
+      for (let b = s.bone; b; b = parentOf.get(b)) chain.unshift(b);
+      const segs = [...chain, 'Malha_' + s.bone], path = segs.join('/');
+      sk.collision.registerGroup(group, boneGroup(s.node));
+      const holds = (g) => { try { return g(/** @type {any} */ ({ name: segs[segs.length - 1], isMesh: true, parent: null }), path, segs); } catch { return false; } };
+      for (const [name, g] of own) if (collision.weapons ? collision.weapons.includes(name) : true) if (!holds(g)) sk.collision.registerPair(group, name, undefined, { weapon: true });
+      sk.collision.registerPair(group, 'chao', undefined, { weapon: true });
+    }
+    return sk;
+  }
+
+  /** Resolve uma configuração já completa, sem as armas. @returns {ResolvedRig} */
+  function resolveFields(cfg) {
     const m = def.measure ? run('measure', () => def.measure(strict(cfg, 'campo'))) : {};
     if (!isObject(m)) throw new Error(`${label}: measure deveria devolver um objeto`);
     for (const [k, v] of Object.entries(m)) if (v === undefined || (typeof v === 'number' && !Number.isFinite(v))) throw new Error(`${label}: medida "${k}" inválida (${v})`);
@@ -446,7 +504,7 @@ export function defineRig(def) {
       rules.registerGroup(name, typeof g === 'function' ? g : Array.isArray(g) ? boneGroup(...expand(g)) : onlyBones(...expand(g.only)));
     }
     for (const [a, b, l] of collision.pairs || []) rules.registerPair(a, b, l);
-    return { cfg, m, colors, bones, chains, sockets, collision: rules };
+    return { cfg, m, colors, bones, chains, sockets, collision: rules, weapons: {} };
   }
 
   const registry = createClipRegistry({
@@ -455,8 +513,10 @@ export function defineRig(def) {
       const sk = resolve(cfg), names = new Set(sk.bones.map((b) => b.name)), base = sk.bones[0];
       const has = (n) => names.has(n) || !!root.getObjectByName(n);   // os nós dos encaixes também podem ser animados
       const restRotation = Object.fromEntries(sk.bones.filter((b) => b.rotation).map((b) => [b.name, b.rotation]));
-      const clip = clipBuilder({ has, tracked: [...names], rootBone: base.name, rootPosition: /** @type {Vec3} */ (base.pivot.map((v) => v * S)), restRotation });
-      return /** @type {RigClipContext} */ ({ root, m, cfg, has, bones: [...names], chains: sk.chains, clip });
+      const armed = sk.sockets.filter((s) => sk.weapons[s.name]);
+      for (const s of armed) if (s.rotation) restRotation[s.node] = s.rotation;
+      const clip = clipBuilder({ has, tracked: [...names, ...armed.map((s) => s.node)], rootBone: base.name, rootPosition: /** @type {Vec3} */ (base.pivot.map((v) => v * S)), restRotation });
+      return /** @type {RigClipContext} */ ({ root, m, cfg, has, bones: [...names], chains: sk.chains, clip, weapons: sk.weapons });
     },
   });
   /** @type {Rig['clips']} */

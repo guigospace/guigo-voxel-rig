@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import { S } from './common.js';
+import { weaponDepthMeter, judgeWeapon } from './weaponDepth.js';
 
 const VOXEL = S;
 const SAMPLE_STEP = VOXEL / 2;
@@ -30,9 +31,11 @@ const CELL = 0.05;
 /**
  * @typedef {object} CollisionRules
  * @property {Map<string, GroupPredicate>} groups nome → predicado
- * @property {{ a: string, b: string, label: string }[]} pairs pares medidos
+ * @property {{ a: string, b: string, label: string, weapon?: boolean }[]} pairs pares medidos
  * @property {(name: string, predicate: GroupPredicate) => void} registerGroup define (ou troca) um grupo
- * @property {(a: string, b: string, label?: string) => void} registerPair define um par (rótulo padrão `a×b`)
+ * @property {(a: string, b: string, label?: string, options?: { weapon?: boolean }) => void} registerPair define um par (rótulo
+ *   padrão `a×b`). Com `weapon: true`, `a` é uma arma e vale a margem das armas: até 1 voxel dentro de `b`, em quadros
+ *   isolados (`b` pode ser 'chao', o chão)
  */
 
 /**
@@ -42,13 +45,13 @@ const CELL = 0.05;
 export function collisionRules() {
   /** @type {Map<string, GroupPredicate>} */
   const groups = new Map();
-  /** @type {{ a: string, b: string, label: string }[]} */
+  /** @type {{ a: string, b: string, label: string, weapon?: boolean }[]} */
   const pairs = [];
   return {
     groups, pairs,
     registerGroup(name, predicate) { groups.set(name, predicate); },
-    registerPair(a, b, label = `${a}×${b}`) {
-      if (!pairs.some((p) => p.a === a && p.b === b)) pairs.push({ a, b, label });
+    registerPair(a, b, label = `${a}×${b}`, { weapon = false } = {}) {
+      if (!pairs.some((p) => p.a === a && p.b === b)) pairs.push(weapon ? { a, b, label, weapon } : { a, b, label });
     },
   };
 }
@@ -209,7 +212,7 @@ function nearest(A, GB, reach) {
  */
 export function createMeasurer(character, rules) {
   const GROUPS = rules.groups;
-  const pairs = rules.pairs.filter((x) => GROUPS.has(x.a) && GROUPS.has(x.b));
+  const pairs = rules.pairs.filter((x) => !x.weapon && GROUPS.has(x.a) && GROUPS.has(x.b));   // as armas: weaponDepth.js
   const used = [...new Set(pairs.flatMap((x) => [x.a, x.b]))];
   const groups = prepareGroups(character.group, used, GROUPS);
   const active = pairs.filter((x) => groups.get(x.a).length && groups.get(x.b).length);
@@ -286,7 +289,7 @@ export function sweepClip(character, clip, times, onFrame) {
 
 /**
  * @typedef {object} ValidationProblem
- * @property {string} kind `ground`: corpo abaixo do chão; `parts`: duas partes do corpo (ou a arma) que estavam afastadas no repouso agora se tocam; `nan`: transformação inválida; ou o `name` de um medidor extra (ex.: `skirt`).
+ * @property {string} kind `weapon`: arma fora da margem (mais de 1 voxel dentro da parte, ou em contato por mais de 0,1 s); `ground`: corpo abaixo do chão; `parts`: duas partes do corpo (ou a arma) que estavam afastadas no repouso agora se tocam; `nan`: transformação inválida; ou o `name` de um medidor extra (ex.: `skirt`).
  * @property {number} frame Índice do quadro (tempo = frame × step, exceto o último, que é a duração do clipe).
  * @property {number} time Segundos.
  * @property {number} value Metros (altura do ponto mais baixo, distância entre as partes, ou o valor do medidor); 0 para `nan`.
@@ -304,6 +307,7 @@ export function sweepClip(character, clip, times, onFrame) {
  * @property {number} finalGroundDistance Altura (m) do ponto mais baixo no último quadro (0 = apoiado no chão).
  * @property {{ distance: number, pair: string, frame: number, time: number } | null} minPartDistance A menor distância (m) entre dois grupos em todo o clipe, com o par e o quadro; `null` se nenhum par pôde ser medido.
  * @property {Record<string, { distance: number, frame: number, time: number }>} pairs Menor distância (m) de cada par, limitada a `reach`.
+ * @property {Record<string, import('./weaponDepth.js').WeaponDepth>} [weapons] só com pares de arma nas regras: o pior de cada par
  * @property {ValidationProblem[]} problems Quadros problemáticos, em ordem de quadro.
  * @property {boolean} ok `problems` está vazio.
  */
@@ -336,6 +340,7 @@ export function validateAnimation(character, clip, { rules = EMPTY_RULES, meters
   for (let i = 0; i * step < duration - 1e-9; i++) times.push(i * step);
   times.push(duration);
   const measurer = createMeasurer(character, rules);
+  const armed = rules.pairs.some((x) => x.weapon) ? weaponDepthMeter(character, rules) : null, depths = {};
   const extra = meters.map((d) => ({ d, meter: d.create(character), key: d.valueKey || 'value', best: null }));
   const pairs = {}, problems = [];
   const rest = measurer.pose({}, reach);          // pares já encostados no repouso (juntas) não são problema
@@ -353,6 +358,7 @@ export function validateAnimation(character, clip, { rules = EMPTY_RULES, meters
       if (!pairs[rot] || (v.ponto && v.distancia < pairs[rot].distance)) pairs[rot] = { distance: round4(v.distancia), frame: f, time: round4(t) };
       if (v.ponto && v.distancia <= partLimit && rest[rot].distancia > VOXEL / 2) problems.push({ kind: 'parts', frame: f, time: t, value: round4(v.distancia), pair: rot });
     }
+    if (armed) for (const [label, d] of Object.entries(armed.pose())) (depths[label] ||= []).push(d);
     for (const x of extra) {
       if (!x.meter) continue;
       const v = x.meter.pose();
@@ -360,6 +366,10 @@ export function validateAnimation(character, clip, { rules = EMPTY_RULES, meters
       if (v > x.d.tolerance) problems.push({ kind: x.d.name, frame: f, time: t, value: round4(v), pair: x.d.pair });
     }
   });
+  if (armed) for (const [pair, list] of Object.entries(depths)) {
+    const w = depths[pair] = judgeWeapon(list, { times, loop: !clip.userData || clip.userData.loop !== false });
+    if (!w.ok) problems.push({ kind: 'weapon', frame: w.deep ? w.frame : w.from, time: times[w.deep ? w.frame : w.from], value: w.depth, pair });
+  }
   let minPart = null;
   for (const [pair, v] of Object.entries(pairs)) if (!minPart || v.distance < minPart.distance) minPart = { distance: v.distance, pair, frame: v.frame, time: v.time };
   problems.sort((a, b) => a.frame - b.frame);
@@ -368,6 +378,7 @@ export function validateAnimation(character, clip, { rules = EMPTY_RULES, meters
     minGroundDistance: round4(minGround), minGroundFrame, finalGroundDistance: round4(finalGround),
     minPartDistance: minPart, pairs,
   };
+  if (armed) /** @type {any} */ (out).weapons = depths;
   for (const x of extra) out[x.d.name] = x.best;
   return Object.assign(out, { problems, ok: problems.length === 0 });
 }

@@ -6,7 +6,7 @@
 //   const mixer = new THREE.AnimationMixer(p.group);
 //   mixer.clipAction(p.clips.Idle).play();
 //   p.setPart('tail', { tail: 3 }, { mixer });   // troca sem recriar: só as malhas que mudaram são geradas
-//   mountWeapons(p.group, p.sockets, { boca: { id: 'sword1H' } });
+//   p.updateConfig({ weapons: { boca: { id: 'sword1H' } } }, { mixer });   // armas na configuração, por encaixe
 //   p.dispose();
 //
 // Troca de peças: não há tabela de dependências. Os voxels de todas as partes são desenhados de novo (é barato) e só
@@ -18,6 +18,7 @@ import { Voxels, materials } from 'guigo-voxel-engine';
 import { S } from './common.js';
 import { sharedCharacterCache, voxelKeys, clipSetKey } from './cache.js';
 import { restSocketNode, socketNode, socketNodes } from './sockets.js';
+import { mountWeapons } from './weapons.js';
 import { swapClipActions, changedClipNames, insertChild, withRestPose, rebuildClips, checkGroupFields } from './swap.js';
 import { isRig } from './defineRig.js';
 
@@ -66,6 +67,7 @@ const RIG_FREE_FIELDS = ['name'];
  * @property {number} heightMeters altura em repouso
  * @property {readonly import('./sockets.js').SocketDefinition[]} sockets encaixes, para `mountWeapons(group, sockets, …)`
  * @property {import('./validation.js').CollisionRules} collision regras de colisão, para `validateAnimation(c, clip, { rules: c.collision })`
+ * @property {Record<string, THREE.Mesh>} weapons malhas das armas da configuração (`config.weapons`), por encaixe
  * @property {import('./defineRig.js').Rig} rig
  * @property {import('./cache.js').CharacterCache | null} cache
  * @property {(clip: THREE.AnimationClip) => THREE.AnimationClip} addClip acrescenta (ou substitui) um clipe; sobrevive às trocas
@@ -117,7 +119,10 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
   const cc = cache === true ? sharedCharacterCache() : cache || null;
   const mats = materials(S, bake ? 0 : 0.04);
   const clipFields = Object.keys(rig.fields).filter((k) => rig.fields[k].type !== 'color');
-  const clipKey = (root, m, cfg) => clipSetKey(root, m, cfg, { fields: clipFields, before: (h) => h.str('rig').str(rig.clipVersion(root, cfg)) });
+  const clipKey = (root, m, cfg) => clipSetKey(root, m, cfg, { fields: clipFields, before: (h) => {
+    h.str('rig').str(rig.clipVersion(root, cfg));
+    if (cfg.weapons) h.str(JSON.stringify(rig.resolve(cfg).weapons));
+  } });
 
   const root = new THREE.Group();
   /** @type {Record<string, any>} */ const cfg = {};
@@ -228,12 +233,32 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
     return { meshes, parts: [...touched], shapeChanged, moves };
   }
 
+  /**
+   * Prende, troca e tira as armas da configuração (só os encaixes que mudaram; o que o jogo prendeu com mountWeapons em
+   * outros fica). Devolve os nós dos encaixes que mudaram e se algum clipe pode mudar.
+   */
+  function arm(before = {}, after = {}) {
+    const names = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((n) => !sameJSON(before[n], after[n]));
+    const items = {}, meshes = [];
+    for (const n of names) {
+      if (sockets.some((s) => s.name === n)) { items[n] = after[n] || null; continue; }
+      const node = spareNodes.get(socketNode({ name: n, type: '', bone: '', node: weaponNodes.get(n) }));   // o encaixe sumiu (cauda mais curta): a arma some com ele
+      if (node) { for (const c of [...node.children]) { node.remove(c); c.traverse((o) => { if (/** @type {any} */ (o).isMesh) /** @type {any} */ (o).geometry.dispose(); }); } }
+    }
+    if (Object.keys(items).length) mountWeapons(root, sockets, items, { bake });
+    for (const s of sockets) if (after[s.name]) weaponNodes.set(s.name, socketNode(s));
+    for (const n of names) meshes.push((after[n] ? (before[n] ? '~' : '+') : '-') + 'arma:' + n);
+    return { meshes, clips: names.some((n) => !before[n] || !after[n] || before[n].id !== after[n].id) };
+  }
+  /** @type {Map<string, string>} encaixe → nó, dos que já tiveram arma da configuração */ const weaponNodes = new Map();
+
   /** Aplica uma configuração normalizada. */
   function apply(next, src) {
     const sk = rig.resolve(next), parts = drawParts(rig, sk, bake);
     const fields = [...new Set([...Object.keys(cfg), ...Object.keys(next)])].filter((k) => !sameJSON(cfg[k], next[k]));
     const measuresChanged = !sameJSON(m, sk.m);
-    const r = sync(sk, parts, src);
+    const r = sync(sk, parts, src), armed = arm(cfg.weapons, next.weapons);
+    r.meshes.push(...armed.meshes);
     replaceValues(cfg, next); replaceValues(m, sk.m);
     root.name = cfg.name;
     if (r.shapeChanged) {
@@ -241,7 +266,7 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
       atRest(() => { for (const list of owned.values()) for (const me of list) box.union(one.copy(me.geometry.boundingBox).applyMatrix4(me.matrixWorld)); });
       heightMeters = box.isEmpty() ? 0 : box.max.y;
     }
-    if (r.shapeChanged || measuresChanged || fields.some((f) => clipFields.includes(f))) {
+    if (armed.clips || r.shapeChanged || measuresChanged || fields.some((f) => clipFields.includes(f))) {
       const made = rebuildClips({ root, m, cfg, create: () => rig.clips.create(root, m, cfg), cache: cc, key: clipKey, previous: baseClips, previousKey: clipsKey, atRest });
       baseClips = made.clips; clipsKey = made.key;
       clips = applyEdits({ ...baseClips });
@@ -267,6 +292,14 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
     get clips() { return clips; },
     get sockets() { return sockets; },
     get collision() { return collision; },
+    get weapons() {
+      const out = {};
+      for (const { socket, node } of socketNodes(bones, sockets)) {
+        const mesh = cfg.weapons && cfg.weapons[socket.name] && node.children.find((c) => /** @type {any} */ (c).isMesh);
+        if (mesh) out[socket.name] = /** @type {THREE.Mesh} */ (mesh);
+      }
+      return out;
+    },
     get heightMeters() { return heightMeters; },
     addClip(clip) {
       if (!clip || !clip.name) throw new TypeError('addClip: o clipe precisa de um nome');

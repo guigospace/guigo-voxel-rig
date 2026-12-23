@@ -91,6 +91,10 @@ export type RigCharacter = {
      * regras de colisão, para `validateAnimation(c, clip, { rules: c.collision })`
      */
     collision: import("./validation.js").CollisionRules;
+    /**
+     * malhas das armas da configuração (`config.weapons`), por encaixe
+     */
+    weapons: Record<string, THREE.Mesh>;
     rig: import("./defineRig.js").Rig;
     cache: import("./cache.js").CharacterCache | null;
     /**

@@ -31,6 +31,8 @@
 /** @typedef {import('./weapons.js').WeaponDefinition} WeaponDefinition */
 /** @typedef {import('./weapons.js').WeaponBuildOptions} WeaponBuildOptions */
 /** @typedef {import('./weapons.js').SocketItem} SocketItem */
+/** @typedef {import('./weapons.js').SocketWeapon} SocketWeapon */
+/** @typedef {import('./weaponDepth.js').WeaponDepth} WeaponDepth */
 /** @typedef {import('./validation.js').CollisionRules} CollisionRules */
 /** @typedef {import('./validation.js').GroupPredicate} GroupPredicate */
 /** @typedef {import('./validation.js').Measurer} Measurer */
@@ -60,6 +62,7 @@
 /** @typedef {import('./defineRig.js').RigPartContext} RigPartContext */
 /** @typedef {import('./defineRig.js').RigClipContext} RigClipContext */
 /** @typedef {import('./defineRig.js').RigClipFactory} RigClipFactory */
+/** @typedef {import('./defineRig.js').RigClipWeapon} RigClipWeapon */
 /** @typedef {import('./defineRig.js').RigCollisionGroup} RigCollisionGroup */
 /** @typedef {import('./defineRig.js').ResolvedRig} ResolvedRig */
 /** @typedef {import('./defineRig.js').ResolvedBone} ResolvedBone */
@@ -71,10 +74,10 @@ export { defineRig, isRig } from './defineRig.js';
 export { buildRig } from './buildRig.js';
 export { EASINGS, EASE_RATE, easeKeys, clipBuilder, chainPose, createClipRegistry } from './animations.js';
 export { SOCKET_TYPES, defineSockets, findSocket, socketsOfType, socketNode, socketPosition, socketQuaternion, restSocketNode, socketNodes } from './sockets.js';
-export { ARCHETYPES, ARCHETYPE_IDS, archetype, validateArchetype, registerArchetype, setArchetypePose, archetypeSocketTypes, canMount, mountForSide } from './archetypes.js';
+export { ARCHETYPES, ARCHETYPE_IDS, archetype, validateArchetype, registerArchetype, setArchetypePose, archetypeSocketTypes, canMount, mountForSide, mountOffset } from './archetypes.js';
 export {
   registerWeapon, validateWeapon, listWeapons, weaponDefinition, weaponDefinitions, basicWeapon, createWeapon, weaponPoints,
-  mountQuaternion, mountWeapons,
+  mountQuaternion, mountWeapons, normalizeSocketWeapons,
 } from './weapons.js';
 export { weaponVoxelMesh, bowStringAndArrow } from './weaponMesh.js';
 export {
@@ -84,6 +87,7 @@ export {
 export {
   contentHasher, animationClipKey, voxelKey, voxelKeys, positionKey, characterCache, sharedCharacterCache, CLIP_CONFIG_FIELDS, clipSetKey,
 } from './cache.js';
+export { WEAPON_MARGIN, weaponDepthMeter, judgeWeapon } from './weaponDepth.js';
 export { buildCharacterLOD } from './lod.js';
 export { swapClipActions, changedClipNames, insertChild, withRestPose, rebuildClips, checkGroupFields } from './swap.js';
 export { loadClipsFromGLB } from './clipsGLB.js';

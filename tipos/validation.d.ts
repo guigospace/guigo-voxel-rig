@@ -6,9 +6,11 @@
 /**
  * @typedef {object} CollisionRules
  * @property {Map<string, GroupPredicate>} groups nome → predicado
- * @property {{ a: string, b: string, label: string }[]} pairs pares medidos
+ * @property {{ a: string, b: string, label: string, weapon?: boolean }[]} pairs pares medidos
  * @property {(name: string, predicate: GroupPredicate) => void} registerGroup define (ou troca) um grupo
- * @property {(a: string, b: string, label?: string) => void} registerPair define um par (rótulo padrão `a×b`)
+ * @property {(a: string, b: string, label?: string, options?: { weapon?: boolean }) => void} registerPair define um par (rótulo
+ *   padrão `a×b`). Com `weapon: true`, `a` é uma arma e vale a margem das armas: até 1 voxel dentro de `b`, em quadros
+ *   isolados (`b` pode ser 'chao', o chão)
  */
 /**
  * Cria um conjunto de regras de colisão (grupos e pares), vazio.
@@ -102,7 +104,7 @@ export function sweepClip(character: {
  */
 /**
  * @typedef {object} ValidationProblem
- * @property {string} kind `ground`: corpo abaixo do chão; `parts`: duas partes do corpo (ou a arma) que estavam afastadas no repouso agora se tocam; `nan`: transformação inválida; ou o `name` de um medidor extra (ex.: `skirt`).
+ * @property {string} kind `weapon`: arma fora da margem (mais de 1 voxel dentro da parte, ou em contato por mais de 0,1 s); `ground`: corpo abaixo do chão; `parts`: duas partes do corpo (ou a arma) que estavam afastadas no repouso agora se tocam; `nan`: transformação inválida; ou o `name` de um medidor extra (ex.: `skirt`).
  * @property {number} frame Índice do quadro (tempo = frame × step, exceto o último, que é a duração do clipe).
  * @property {number} time Segundos.
  * @property {number} value Metros (altura do ponto mais baixo, distância entre as partes, ou o valor do medidor); 0 para `nan`.
@@ -119,6 +121,7 @@ export function sweepClip(character: {
  * @property {number} finalGroundDistance Altura (m) do ponto mais baixo no último quadro (0 = apoiado no chão).
  * @property {{ distance: number, pair: string, frame: number, time: number } | null} minPartDistance A menor distância (m) entre dois grupos em todo o clipe, com o par e o quadro; `null` se nenhum par pôde ser medido.
  * @property {Record<string, { distance: number, frame: number, time: number }>} pairs Menor distância (m) de cada par, limitada a `reach`.
+ * @property {Record<string, import('./weaponDepth.js').WeaponDepth>} [weapons] só com pares de arma nas regras: o pior de cada par
  * @property {ValidationProblem[]} problems Quadros problemáticos, em ordem de quadro.
  * @property {boolean} ok `problems` está vazio.
  */
@@ -196,15 +199,20 @@ export type CollisionRules = {
         a: string;
         b: string;
         label: string;
+        weapon?: boolean;
     }[];
     /**
      * define (ou troca) um grupo
      */
     registerGroup: (name: string, predicate: GroupPredicate) => void;
     /**
-     * define um par (rótulo padrão `a×b`)
+     * define um par (rótulo
+     * padrão `a×b`). Com `weapon: true`, `a` é uma arma e vale a margem das armas: até 1 voxel dentro de `b`, em quadros
+     * isolados (`b` pode ser 'chao', o chão)
      */
-    registerPair: (a: string, b: string, label?: string) => void;
+    registerPair: (a: string, b: string, label?: string, options?: {
+        weapon?: boolean;
+    }) => void;
 };
 export type Measurer = {
     /**
@@ -255,7 +263,7 @@ export type ValidationMeter = {
 };
 export type ValidationProblem = {
     /**
-     * `ground`: corpo abaixo do chão; `parts`: duas partes do corpo (ou a arma) que estavam afastadas no repouso agora se tocam; `nan`: transformação inválida; ou o `name` de um medidor extra (ex.: `skirt`).
+     * `weapon`: arma fora da margem (mais de 1 voxel dentro da parte, ou em contato por mais de 0,1 s); `ground`: corpo abaixo do chão; `parts`: duas partes do corpo (ou a arma) que estavam afastadas no repouso agora se tocam; `nan`: transformação inválida; ou o `name` de um medidor extra (ex.: `skirt`).
      */
     kind: string;
     /**
@@ -321,6 +329,10 @@ export type ValidationResult = {
         frame: number;
         time: number;
     }>;
+    /**
+     * só com pares de arma nas regras: o pior de cada par
+     */
+    weapons?: Record<string, import("./weaponDepth.js").WeaponDepth>;
     /**
      * Quadros problemáticos, em ordem de quadro.
      */
