@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 — 23/12/2026
+
+Só acrescenta (tarefa 3b): o que usa a 0.1.0 continua igual.
+
+- `defineRig`: esqueleto declarado por dados (campos, paletas, medidas, cores, ossos, cadeias de N segmentos, partes voxel,
+  encaixes, grupos de colisão, clipes), com validação. `isRig`.
+- `buildRig`: montagem genérica no formato do personagem humanoide, com cache, `setPart` / `updateConfig` e `collision`.
+- `animations`: `clipBuilder({ restRotation })` (chaves somadas à rotação de repouso) e `chainPose`.
+- `validation`: `onlyBones` (malhas de um osso, sem as dos filhos) e `findCoplanarFaces`.
+- `swap`: `withRestPose` aceita `restRotation`.
+- `lod`: a folga da esfera de recorte dos níveis reduzidos cresce com o corpo (personagens de raio até 1,2 m: a mesma de antes).
+
 ## 0.1.0 — 19/12/2026
 
 Primeira versão: extraído do guigo-voxel-character-creator (tarefa 3a), sem nomes de osso fixos.

@@ -50,7 +50,26 @@
 /** @typedef {import('./swap.js').RestPoseState} RestPoseState */
 /** @typedef {import('./swap.js').RebuildClipsOptions} RebuildClipsOptions */
 /** @typedef {import('./clipsGLB.js').LoadClipsOptions} LoadClipsOptions */
-export { EASINGS, EASE_RATE, easeKeys, clipBuilder, createClipRegistry } from './animations.js';
+/** @typedef {import('./defineRig.js').Rig} Rig */
+/** @typedef {import('./defineRig.js').RigDefinition} RigDefinition */
+/** @typedef {import('./defineRig.js').RigField} RigField */
+/** @typedef {import('./defineRig.js').RigBone} RigBone */
+/** @typedef {import('./defineRig.js').RigChain} RigChain */
+/** @typedef {import('./defineRig.js').RigDraw} RigDraw */
+/** @typedef {import('./defineRig.js').RigContext} RigContext */
+/** @typedef {import('./defineRig.js').RigPartContext} RigPartContext */
+/** @typedef {import('./defineRig.js').RigClipContext} RigClipContext */
+/** @typedef {import('./defineRig.js').RigClipFactory} RigClipFactory */
+/** @typedef {import('./defineRig.js').RigCollisionGroup} RigCollisionGroup */
+/** @typedef {import('./defineRig.js').ResolvedRig} ResolvedRig */
+/** @typedef {import('./defineRig.js').ResolvedBone} ResolvedBone */
+/** @typedef {import('./buildRig.js').RigCharacter} RigCharacter */
+/** @typedef {import('./buildRig.js').BuildRigOptions} BuildRigOptions */
+/** @typedef {import('./buildRig.js').RigSwapOptions} RigSwapOptions */
+/** @typedef {import('./buildRig.js').RigSwapResult} RigSwapResult */
+export { defineRig, isRig } from './defineRig.js';
+export { buildRig } from './buildRig.js';
+export { EASINGS, EASE_RATE, easeKeys, clipBuilder, chainPose, createClipRegistry } from './animations.js';
 export { SOCKET_TYPES, defineSockets, findSocket, socketsOfType, socketNode, socketPosition, socketQuaternion, restSocketNode, socketNodes } from './sockets.js';
 export { ARCHETYPES, ARCHETYPE_IDS, archetype, validateArchetype, registerArchetype, setArchetypePose, archetypeSocketTypes, canMount, mountForSide } from './archetypes.js';
 export {
@@ -59,7 +78,7 @@ export {
 } from './weapons.js';
 export { weaponVoxelMesh, bowStringAndArrow } from './weaponMesh.js';
 export {
-  collisionRules, boneGroup, meshesOf, pathOf, surfaceSamples, worldPoints, createMeasurer, lowestPoint, hasNaN, sweepClip,
+  collisionRules, boneGroup, onlyBones, findCoplanarFaces, meshesOf, pathOf, surfaceSamples, worldPoints, createMeasurer, lowestPoint, hasNaN, sweepClip,
   validateAnimation, measureClips,
 } from './validation.js';
 export {

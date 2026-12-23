@@ -2,13 +2,15 @@
 
 Base comum para personagens e criaturas voxel em Three.js (usa [guigo-voxel-engine](https://github.com/guigospace/guigo-voxel-engine)).
 Nada aqui conhece os ossos de um esqueleto específico: quem monta o personagem (o
-[criador de personagens](https://github.com/guigospace/guigo-voxel-character-creator), o futuro criador de criaturas)
-declara os encaixes, as regras de colisão e o contexto das animações, e o rig faz o resto.
+[criador de personagens](https://github.com/guigospace/guigo-voxel-character-creator), o criador de criaturas)
+declara o esqueleto, os encaixes, as regras de colisão e as animações, e o rig faz o resto.
 
 O que o rig oferece:
 
 | módulo | o que faz |
 |---|---|
+| `defineRig` | **esqueleto declarado por dados**: campos da configuração, medidas, cores, ossos e cadeias, partes voxel, encaixes, colisão e clipes |
+| `buildRig` | monta um rig: grupo, malhas, encaixes, medidas, clipes e troca de peças, no formato do personagem humanoide |
 | `animations` | construtor de clipes a partir de chaves (com suavização) e registro de fábricas de clipes (nome, condição, prioridade) |
 | `sockets` | **encaixes nomeados**: osso + posição + orientação + tipo (`hand`, `mouth`, `tail`, `back`, `belt`…) |
 | `archetypes` | arquétipos de arma (envelope, pegada, pontos) e a **pose de cada arquétipo por tipo de encaixe** |
@@ -31,15 +33,76 @@ O rig depende só do motor e de three, os dois como `peerDependencies` (fica uma
 "dependencies": {
   "three": "0.187.0",
   "guigo-voxel-engine": "github:guigospace/guigo-voxel-engine#v0.3.0",
-  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.1.0"
+  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.2.0"
 }
 ```
 
 Enquanto o repositório do GitHub não existe, use o repositório local:
-`"guigo-voxel-rig": "git+file:///C:/Users/guilh/Projetos/guigo-voxel-rig#v0.1.0"`.
+`"guigo-voxel-rig": "git+file:///C:/Users/guilh/Projetos/guigo-voxel-rig#v0.2.0"`.
 
 Cada módulo também tem um subcaminho próprio (`guigo-voxel-rig/sockets`, `guigo-voxel-rig/weapons`…); os tipos
 (`.d.ts`, gerados por `tsc`) estão em `tipos/`.
+
+## Esqueleto declarado por dados
+
+`defineRig(def)` confere a definição (todos os problemas de uma vez, com o osso ou campo de cada um) e devolve um rig;
+`buildRig(rig, cfg, { bake, cache })` o monta.
+
+```js
+import { mix } from 'guigo-voxel-engine';
+import { defineRig, buildRig, chainPose } from 'guigo-voxel-rig';
+
+const LAGARTO = defineRig({
+  id: 'lagarto', name: 'Lagarto',
+  // campos da configuração: padrões, validação e controles do criador; `group` é o grupo de setPart
+  fields: {
+    size: { type: 'option', label: 'Porte', group: 'body', default: 'small', options: [['small', 'Pequeno'], ['large', 'Grande']] },
+    neck: { type: 'number', label: 'Pescoço', group: 'body', default: 2, min: 1, max: 6 },
+    tail: { type: 'number', label: 'Cauda', group: 'tail', default: 4, min: 0, max: 12 },
+    skin: { type: 'color', label: 'Pele', group: 'body', default: '5E8C4A', palette: 'skin' },
+  },
+  groups: { body: 'Corpo', tail: 'Cauda' },
+  palettes: { skin: ['5E8C4A', 'A8282C'] },
+  measure: (cfg) => ({ leg: cfg.size === 'large' ? 14 : 8, len: 10 }),          // voxels
+  colors: ({ colors }) => ({ belly: mix(colors.skin, 'FFFFFF', 0.5) }),          // além dos campos 'color'
+  bones: [
+    { name: 'Corpo', pivot: ({ m }) => [0, m.leg, 0], draw: (v, { m, colors }) => v.box(-4, 0, -m.len, 4, 6, m.len, colors.skin) },
+    // cadeia: Pescoco1, Pescoco2… cada um filho do anterior
+    { chain: 'Pescoco', parent: 'Corpo', count: ({ cfg }) => cfg.neck, pivot: ({ m }) => [0, 4, m.len], step: [0, 0, 3],
+      rotation: ({ i }) => (i ? [0, 0, 0] : [-30, 0, 0]), draw: (v, { colors }) => v.box(-2, -1, 0, 2, 2, 3, colors.skin) },
+    { name: 'Cabeca', parent: 'Pescoco:last', pivot: [0, 0, 3], rotation: [30, 0, 0], draw: (v, { colors }) => v.box(-3, -2, 0, 3, 3, 7, colors.skin) },
+    { chain: 'Cauda', parent: 'Corpo', when: ({ cfg }) => cfg.tail > 0, count: ({ cfg }) => cfg.tail, pivot: ({ m }) => [0, 4, -m.len], step: [0, 0, -3],
+      draw: (v, { colors, last }) => v.box(-1, -1, -3, 1, 1, 0, last ? colors.belly : colors.skin) },
+    ...[['D', -1], ['E', 1]].map(([lado, s]) => ({ name: 'Pata' + lado, parent: 'Corpo', pivot: [s * 5, 2, 0],
+      draw: (v, { m, colors }) => v.box(-1, -m.leg - 2, -1, 1, 0, 1, colors.skin) })),
+  ],
+  sockets: [
+    { name: 'boca', type: 'mouth', bone: 'Cabeca', position: [0, 0, 8] },
+    { name: 'cauda', type: 'tail', bone: 'Cauda:last', position: [0, 0, -4] },
+  ],
+  collision: { groups: { cabeca: ['Cabeca'], cauda: ['Cauda'], corpo: { only: ['Corpo'] } }, pairs: [['cauda', 'cabeca']] },
+  clips: [{ name: 'base', create: ({ clip, chains }) => ({
+    Idle: clip('Idle', 2, [{ t: 0, p: {} }, { t: 1, ease: 'inOut', p: chainPose(chains.Cauda, (t, i) => [0, 8 + 2 * i, 0]) }, { t: 2, ease: 'inOut', p: {} }]),
+  }) }],
+});
+
+const p = buildRig(LAGARTO, { tail: 6 }, { cache: true });
+p.setPart('tail', { tail: 3 }, { mixer });                                    // ou updateConfig, com campos de vários grupos
+validateAnimation(p, p.clips.Idle, { rules: p.collision });
+findCoplanarFaces(p);                                                         // [] = nenhuma face brigando no z-buffer
+```
+
+- `pivot`, `rotation`, `count`, `step` e `sockets` são valores ou funções de `{ cfg, m, colors }`; `draw` recebe também
+  `{ bone, i, n, t, last }` (a posição na cadeia). Ler um nome que não existe em `m`, `colors` ou `cfg` é um erro.
+- Coordenadas dos voxels são inteiras e locais ao pivô; o pivô do osso raiz (um só, sem `parent`) é medido do chão.
+- `when` tira o osso e tudo o que está abaixo dele. Um encaixe num osso que não existe na configuração é omitido.
+- Referências a cadeias: `'Cauda:last'`, `'Cauda:first'`, `'Cauda2'`; num grupo de colisão, `'Cauda'` são todos os segmentos.
+- A rotação de repouso soma às chaves dos clipes: `[0, 0, 0]` é a pose de repouso.
+- `rig.clips.register(fábrica, opções)` acrescenta clipes a um rig pronto. As fábricas não devem ler cores nem o nome:
+  com cache, criaturas que só diferem nisso dividem os clipes.
+- O personagem tem `group`, `clips`, `config`, `measurements`, `heightMeters`, `sockets`, `collision`, `cache`,
+  `setPart`, `updateConfig`, `addClip`, `removeClip`, `hasClip` e `dispose`. LOD: `buildCharacterLOD((o) => buildRig(LAGARTO, cfg, o))`.
+- Na troca, um nó de encaixe acompanha o encaixe (a arma na ponta da cauda segue a ponta).
 
 ## Encaixes nomeados
 
@@ -146,7 +209,7 @@ Medidas extras por quadro entram por `meters` (o humanoide mede perna × saia as
 
 ```
 npm install
-npm run testar      # testes em Node com um esqueleto de cachorro
+npm run testar      # testes em Node: módulos (rig.mjs) e defineRig/buildRig (esqueleto.mjs)
 npm run tipos       # gera tipos/
 npm run testar:ts   # consumo em TypeScript
 ```

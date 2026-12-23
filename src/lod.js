@@ -222,7 +222,7 @@ function buildLevels(p, sources, o, target = {}) {
     sm.name = 'LOD' + (i + 1);
     sm.bind(skeleton, new THREE.Matrix4());
     sm.boundingSphere = g.boundingSphere.clone();
-    sm.boundingSphere.radius += 0.6;   // folga para as poses (Roll, Death)
+    sm.boundingSphere.radius += Math.max(0.6, sm.boundingSphere.radius * 0.5);   // folga para as poses (Roll, Death; corpos grandes)
     sm.castShadow = o.shadows[i + 1] !== false; sm.receiveShadow = true;
     sm.visible = false;
     root.add(sm);

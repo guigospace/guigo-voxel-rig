@@ -62,6 +62,15 @@ export function boneGroup(...names) {
   return (m, c, segs) => names.some((n) => segs.includes(n));
 }
 
+/**
+ * Predicado de grupo: só as malhas presas diretamente a algum destes ossos (as dos ossos filhos ficam de fora).
+ * @param {...string} names
+ * @returns {GroupPredicate}
+ */
+export function onlyBones(...names) {
+  return (m, c, segs) => segs.length > 1 && names.includes(segs[segs.length - 2]);
+}
+
 // ---------- utilidades de grafo ----------
 /**
  * Todas as malhas sob `root` (inclusive).
@@ -363,6 +372,60 @@ export function validateAnimation(character, clip, { rules = EMPTY_RULES, meters
   return Object.assign(out, { problems, ok: problems.length === 0 });
 }
 const EMPTY_RULES = { groups: new Map(), pairs: [] };
+
+// ---------- faces coplanares ----------
+/**
+ * Procura faces coplanares de mesma orientação que se sobrepõem entre malhas diferentes (brigam no z-buffer e piscam),
+ * na pose atual. Só malhas de voxels (quatro vértices por face) são conferidas; as escondidas ficam de fora.
+ * @param {{ group: THREE.Object3D }} character
+ * @returns {{ a: string, b: string, normal: number[], point: number[], count: number }[]} por par de malhas: caminhos,
+ *   normal e um vértice da primeira sobreposição (metros) e quantas há; vazio = nenhuma
+ */
+export function findCoplanarFaces(character) {
+  const EPS = 1e-4;   // 0,1 mm
+  character.group.updateMatrixWorld(true);
+  /** @type {Map<string, { mesh: THREE.Mesh, path: string, d: number, n: THREE.Vector3, p: THREE.Vector3[], q: number[][] }[]>} */
+  const planes = new Map();
+  const nm = new THREE.Matrix3(), u = new THREE.Vector3(), w = new THREE.Vector3();
+  for (const mesh of meshesOf(character.group)) {
+    const pos = mesh.geometry.getAttribute('position'), nor = mesh.geometry.getAttribute('normal');
+    if (!mesh.visible || /** @type {any} */ (mesh).isSkinnedMesh || !pos || !nor || !mesh.geometry.index || mesh.geometry.index.count !== pos.count * 1.5) continue;
+    const path = pathOf(mesh, character.group);
+    nm.getNormalMatrix(mesh.matrixWorld);
+    for (let i = 0; i < pos.count; i += 4) {
+      const n = new THREE.Vector3().fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
+      const p = [0, 1, 2, 3].map((k) => new THREE.Vector3().fromBufferAttribute(pos, i + k).applyMatrix4(mesh.matrixWorld));
+      u.set(Math.abs(n.x) < 0.9 ? 1 : 0, Math.abs(n.x) < 0.9 ? 0 : 1, 0).cross(n).normalize(); w.crossVectors(n, u);
+      const face = { mesh, path, d: n.dot(p[0]), n, p, q: p.map((v) => [v.dot(u), v.dot(w)]) };
+      const cell = Math.round(face.d / (4 * EPS)), dir = n.toArray().map((v) => Math.round(v * 1000) + 0).join();
+      const k = dir + '|' + cell;
+      if (!planes.has(k)) planes.set(k, []);
+      planes.get(k).push(face);
+    }
+  }
+  /** Os dois quadriláteros convexos se sobrepõem por mais que EPS? (eixos separadores) */
+  const overlap = (A, B) => {
+    for (const P of [A, B]) for (let i = 0; i < 4; i++) {
+      const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % 4], l = Math.hypot(x1 - x0, y1 - y0), ax = (y1 - y0) / l, ay = (x0 - x1) / l;
+      const a = A.map((v) => v[0] * ax + v[1] * ay), b = B.map((v) => v[0] * ax + v[1] * ay);
+      if (Math.min(Math.max(...a), Math.max(...b)) - Math.max(Math.min(...a), Math.min(...b)) < EPS) return false;
+    }
+    return true;
+  };
+  const found = new Map();
+  for (const [k, list] of planes) {
+    const [dir, cell] = k.split('|'), next = planes.get(dir + '|' + (Number(cell) + 1)) || [];   // o plano pode cair na divisa
+    list.forEach((f, i) => {
+      for (const g of [...list.slice(i + 1), ...next]) {
+        if (f.mesh === g.mesh || Math.abs(f.d - g.d) > EPS || !overlap(f.q, g.q)) continue;
+        const [a, b] = [f.path, g.path].sort(), key = a + '|' + b;
+        const e = found.get(key);
+        if (e) e.count++; else found.set(key, { a, b, normal: f.n.toArray().map(round4), point: f.p[0].toArray().map(round4), count: 1 });
+      }
+    });
+  }
+  return [...found.values()];
+}
 
 // ---------- medição de vários clipes ----------
 /**

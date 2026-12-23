@@ -5,6 +5,7 @@ import {
   collisionRules, boneGroup, validateAnimation, characterCache, buildCharacterLOD, swapClipActions, withRestPose, loadClipsFromGLB,
   type ClipRegistry, type BaseClipContext, type SocketDefinition, type Archetype, type CollisionRules, type ValidationResult,
   type CharacterCache, type CharacterLOD, type ClipFactoryInfo,
+  defineRig, buildRig, chainPose, findCoplanarFaces, onlyBones, type Rig, type RigDefinition, type RigCharacter, type RigSwapResult,
 } from 'guigo-voxel-rig';
 import { socketPosition } from 'guigo-voxel-rig/sockets';
 import { Voxels } from 'guigo-voxel-engine';
@@ -41,4 +42,26 @@ const mixer = new THREE.AnimationMixer(grupo);
 const trocas: Map<THREE.AnimationAction, THREE.AnimationAction | null> = swapClipActions(mixer, clipes, {});
 const n: number = withRestPose({ root: grupo, rest: new Map(), owned: new Map(), sockets: encaixes }, () => 3);
 const lidos: Promise<Record<string, THREE.AnimationClip>> = loadClipsFromGLB(new ArrayBuffer(0), { bones: ['Cauda'] });
+
+// esqueleto declarado por dados
+const definicao: RigDefinition = {
+  id: 'cobra', fields: { n: { type: 'number', default: 5, min: 1 }, skin: { type: 'color', default: '5E8C4A' }, eyes: { type: 'option', default: 'a', options: [['a', 'A']] } },
+  measure: (cfg) => ({ n: cfg.n }),
+  colors: ({ colors }) => ({ belly: colors.skin }),
+  bones: [
+    { name: 'Cabeca', pivot: [0, 2, 0], draw: (v, { colors }) => v.box(-2, 0, 0, 2, 3, 4, colors.skin) },
+    { chain: 'Corpo', parent: 'Cabeca', count: ({ m }) => m.n, pivot: [0, 0, 0], step: ({ i }) => [0, 0, -3 - i], draw: (v, { last, colors }) => { if (!last) v.box(-1, 0, -3, 1, 2, 0, colors.belly); } },
+  ],
+  sockets: ({ m }) => [{ name: 'cauda', type: 'tail', bone: 'Corpo' + m.n }],
+  collision: { groups: { cabeca: { only: ['Cabeca'] }, corpo: ['Corpo'], extra: onlyBones('Corpo1') }, pairs: [['cabeca', 'corpo']] },
+  clips: [{ name: 'base', create: ({ clip, chains }) => ({ Idle: clip('Idle', 1, [{ t: 0, p: chainPose(chains.Corpo, (t, i) => [0, i * t, 0]) }]) }) }],
+};
+const cobra: Rig = defineRig(definicao);
+const c: RigCharacter = buildRig(cobra, { n: 7 }, { cache });
+const troca: RigSwapResult = c.setPart('body', { n: 3 }, { mixer });
+const altura: number = c.heightMeters;
+validateAnimation(c, c.clips.Idle, { rules: c.collision });
+const comNiveis = buildCharacterLOD((o) => buildRig(cobra, {}, o), { distances: [10] });
+comNiveis.updateConfig({ n: 2 }); comNiveis.lod.update(new THREE.Vector3());
+console.log(troca.changedClips, altura, findCoplanarFaces(c).length, cobra.fields.n.label);
 console.log(fabricas, presas, onde, r.ok, lod.level, trocas.size, n, lidos);

@@ -1,7 +1,7 @@
 {
   "name": "guigo-voxel-rig",
-  "version": "0.1.0",
-  "description": "Base comum para personagens e criaturas voxel em Three.js (usa guigo-voxel-engine): encaixes nomeados, armas, validação de colisão, base das animações, cache, LOD e troca de peças.",
+  "version": "0.2.0",
+  "description": "Base comum para personagens e criaturas voxel em Three.js (usa guigo-voxel-engine): esqueleto declarado por dados, encaixes nomeados, armas, validação de colisão, base das animações, cache, LOD e troca de peças.",
   "type": "module",
   "main": "src/index.js",
   "types": "tipos/index.d.ts",
@@ -9,6 +9,14 @@
     ".": {
       "types": "./tipos/index.d.ts",
       "default": "./src/index.js"
+    },
+    "./defineRig": {
+      "types": "./tipos/defineRig.d.ts",
+      "default": "./src/defineRig.js"
+    },
+    "./buildRig": {
+      "types": "./tipos/buildRig.d.ts",
+      "default": "./src/buildRig.js"
     },
     "./animations": {
       "types": "./tipos/animations.d.ts",
@@ -56,7 +64,7 @@
     "tipos"
   ],
   "scripts": {
-    "testar": "node testes/rig.mjs",
+    "testar": "node testes/rig.mjs && node testes/esqueleto.mjs",
     "tipos": "tsc -p tsconfig.json",
     "testar:ts": "tsc -p testes/consumo-ts/tsconfig.json"
   },

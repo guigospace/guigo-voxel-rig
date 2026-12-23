@@ -77,6 +77,8 @@ export function easeKeys(keys) {
  * @property {string} [rootBone] Osso cuja posição é animada por `x`, `y`, `z` das chaves (trilha `<rootBone>.position`,
  *   sempre a última). Sem ele, o clipe só tem rotações.
  * @property {[number, number, number]} [rootPosition] Posição de repouso do osso raiz, em metros (padrão 0, 0, 0).
+ * @property {Record<string, number[]>} [restRotation] Rotação de repouso (graus, Euler XYZ) dos ossos que têm uma: as
+ *   rotações das chaves são aplicadas sobre ela (a chave [0, 0, 0] é a pose de repouso).
  */
 
 /**
@@ -86,8 +88,8 @@ export function easeKeys(keys) {
  * @param {ClipBuilderOptions} options
  * @returns {ClipBuilder}
  */
-export function clipBuilder({ has, tracked = [], rootBone, rootPosition = [0, 0, 0] }) {
-  const q = new THREE.Quaternion(), e = new THREE.Euler();
+export function clipBuilder({ has, tracked = [], rootBone, rootPosition = [0, 0, 0], restRotation = {} }) {
+  const q = new THREE.Quaternion(), e = new THREE.Euler(), rad = THREE.MathUtils.degToRad;
   const [rx, ry, rz] = rootPosition;
   return function clip(name, dur, keys, loop = true) {
     if (keys.some((k) => k.ease && k.ease !== 'linear')) keys = easeKeys(keys);
@@ -96,11 +98,13 @@ export function clipBuilder({ has, tracked = [], rootBone, rootPosition = [0, 0,
     const tracks = [];
     for (const n of nodes) {
       if (!has(n)) continue;
-      const t = [], v = [];
+      const t = [], v = [], base = restRotation[n];
+      const rest = base ? new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(base[0]), rad(base[1]), rad(base[2]))) : null;
       for (const k of keys) {
         const r = k.p[n] || [0, 0, 0];
         e.set(THREE.MathUtils.degToRad(r[0]), THREE.MathUtils.degToRad(r[1]), THREE.MathUtils.degToRad(r[2]));
-        q.setFromEuler(e); t.push(k.t); v.push(q.x, q.y, q.z, q.w);
+        q.setFromEuler(e); if (rest) q.premultiply(rest);
+        t.push(k.t); v.push(q.x, q.y, q.z, q.w);
       }
       tracks.push(new THREE.QuaternionKeyframeTrack(n + '.quaternion', t, v));
     }
@@ -109,6 +113,18 @@ export function clipBuilder({ has, tracked = [], rootBone, rootPosition = [0, 0,
     c.userData = { loop };
     return c;
   };
+}
+
+/**
+ * Pose de uma cadeia de ossos (cauda, pescoço, tentáculo) para qualquer número de segmentos: `{ Cauda1: […], … }`,
+ * para usar em `ClipKey.p` (`p: { ...chainPose(chains.Cauda, (t, i) => [0, 20 * Math.sin(fase - i), 0]) }`).
+ * @param {string[]} names ossos da base à ponta
+ * @param {(t: number, i: number, n: number) => number[]} rotation graus do segmento i (t: 0 na base, 1 na ponta)
+ * @returns {Record<string, number[]>}
+ */
+export function chainPose(names, rotation) {
+  const n = names.length;
+  return Object.fromEntries(names.map((name, i) => [name, rotation(n > 1 ? i / (n - 1) : 0, i, n)]));
 }
 
 /**

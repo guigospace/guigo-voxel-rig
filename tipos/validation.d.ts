@@ -22,6 +22,12 @@ export function collisionRules(): CollisionRules;
  */
 export function boneGroup(...names: string[]): GroupPredicate;
 /**
+ * Predicado de grupo: só as malhas presas diretamente a algum destes ossos (as dos ossos filhos ficam de fora).
+ * @param {...string} names
+ * @returns {GroupPredicate}
+ */
+export function onlyBones(...names: string[]): GroupPredicate;
+/**
  * Todas as malhas sob `root` (inclusive).
  * @param {THREE.Object3D} root
  * @returns {Generator<THREE.Mesh>}
@@ -139,6 +145,22 @@ export function sweepClip(character: {
 export function validateAnimation(character: {
     group: THREE.Object3D;
 }, clip: THREE.AnimationClip, { rules, meters, step, groundTolerance, partLimit, reach }?: ValidationOptions): ValidationResult & Record<string, any>;
+/**
+ * Procura faces coplanares de mesma orientação que se sobrepõem entre malhas diferentes (brigam no z-buffer e piscam),
+ * na pose atual. Só malhas de voxels (quatro vértices por face) são conferidas; as escondidas ficam de fora.
+ * @param {{ group: THREE.Object3D }} character
+ * @returns {{ a: string, b: string, normal: number[], point: number[], count: number }[]} por par de malhas: caminhos,
+ *   normal e um vértice da primeira sobreposição (metros) e quantas há; vazio = nenhuma
+ */
+export function findCoplanarFaces(character: {
+    group: THREE.Object3D;
+}): {
+    a: string;
+    b: string;
+    normal: number[];
+    point: number[];
+    count: number;
+}[];
 /**
  * Mede todos os pares a 60 quadros/s em cada clipe do personagem (ou só em `clips`).
  * Devolve `{ repouso: { par: min }, clipes: { clipe: { par: { min, quadro, tempo, ponto } } } }` (metros).

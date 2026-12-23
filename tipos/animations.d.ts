@@ -14,6 +14,8 @@ export function easeKeys(keys: ClipKey[]): ClipKey[];
  * @property {string} [rootBone] Osso cuja posição é animada por `x`, `y`, `z` das chaves (trilha `<rootBone>.position`,
  *   sempre a última). Sem ele, o clipe só tem rotações.
  * @property {[number, number, number]} [rootPosition] Posição de repouso do osso raiz, em metros (padrão 0, 0, 0).
+ * @property {Record<string, number[]>} [restRotation] Rotação de repouso (graus, Euler XYZ) dos ossos que têm uma: as
+ *   rotações das chaves são aplicadas sobre ela (a chave [0, 0, 0] é a pose de repouso).
  */
 /**
  * Cria um construtor de clipes ligado a um esqueleto: `clip(nome, duração, chaves, repete)`.
@@ -22,7 +24,15 @@ export function easeKeys(keys: ClipKey[]): ClipKey[];
  * @param {ClipBuilderOptions} options
  * @returns {ClipBuilder}
  */
-export function clipBuilder({ has, tracked, rootBone, rootPosition }: ClipBuilderOptions): ClipBuilder;
+export function clipBuilder({ has, tracked, rootBone, rootPosition, restRotation }: ClipBuilderOptions): ClipBuilder;
+/**
+ * Pose de uma cadeia de ossos (cauda, pescoço, tentáculo) para qualquer número de segmentos: `{ Cauda1: […], … }`,
+ * para usar em `ClipKey.p` (`p: { ...chainPose(chains.Cauda, (t, i) => [0, 20 * Math.sin(fase - i), 0]) }`).
+ * @param {string[]} names ossos da base à ponta
+ * @param {(t: number, i: number, n: number) => number[]} rotation graus do segmento i (t: 0 na base, 1 na ponta)
+ * @returns {Record<string, number[]>}
+ */
+export function chainPose(names: string[], rotation: (t: number, i: number, n: number) => number[]): Record<string, number[]>;
 /**
  * Contexto mínimo que toda fábrica recebe (o `context` do registro acrescenta o que o esqueleto oferece).
  * @typedef {object} BaseClipContext
@@ -101,6 +111,11 @@ export type ClipBuilderOptions = {
      * Posição de repouso do osso raiz, em metros (padrão 0, 0, 0).
      */
     rootPosition?: [number, number, number];
+    /**
+     * Rotação de repouso (graus, Euler XYZ) dos ossos que têm uma: as
+     * rotações das chaves são aplicadas sobre ela (a chave [0, 0, 0] é a pose de repouso).
+     */
+    restRotation?: Record<string, number[]>;
 };
 /**
  * Contexto mínimo que toda fábrica recebe (o `context` do registro acrescenta o que o esqueleto oferece).
