@@ -34,12 +34,9 @@ O rig depende só do motor e de three, os dois como `peerDependencies` (fica uma
 "dependencies": {
   "three": "0.187.0",
   "guigo-voxel-engine": "github:guigospace/guigo-voxel-engine#v0.3.0",
-  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.3.0"
+  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.3.1"
 }
 ```
-
-Enquanto o repositório do GitHub não existe, use o repositório local:
-`"guigo-voxel-rig": "git+file:///C:/Users/guilh/Projetos/guigo-voxel-rig#v0.3.0"`.
 
 Cada módulo também tem um subcaminho próprio (`guigo-voxel-rig/sockets`, `guigo-voxel-rig/weapons`…); os tipos
 (`.d.ts`, gerados por `tsc`) estão em `tipos/`.

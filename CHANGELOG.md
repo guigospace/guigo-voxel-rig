@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 23/12/2026
+
+- Licença MIT; primeira versão publicada no GitHub. O código é o da 0.3.0.
+
 ## 0.3.0 — 23/12/2026
 
 Só acrescenta (tarefa 3d): o que usa a 0.2.0 continua igual, menos os níveis reduzidos do LOD (abaixo).
