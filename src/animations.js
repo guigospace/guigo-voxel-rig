@@ -139,7 +139,7 @@ export function chainPose(names, rotation) {
 
 /**
  * @template [C=BaseClipContext]
- * @typedef {(ctx: C) => Record<string, THREE.AnimationClip>} ClipFactory
+ * @typedef {(ctx: C) => Record<string, THREE.AnimationClip | (() => THREE.AnimationClip)>} ClipFactory
  */
 
 /**
@@ -222,6 +222,8 @@ export function createClipRegistry({ context = defaultClipContext, finish = null
           out[n] = c; owner[n] = f;
         }
       }
+      // uma fábrica pode devolver `() => AnimationClip`: só roda a que venceu o nome, depois de todas as fábricas
+      for (const [n, c] of Object.entries(out)) if (typeof c === 'function') out[n] = c();
       if (finish) finish(out, ctx);
       return out;
     },
