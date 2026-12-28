@@ -44,7 +44,7 @@ export function chainPose(names: string[], rotation: (t: number, i: number, n: n
  */
 /**
  * @template [C=BaseClipContext]
- * @typedef {(ctx: C) => Record<string, THREE.AnimationClip>} ClipFactory
+ * @typedef {(ctx: C) => Record<string, THREE.AnimationClip | import('./lazyClips.js').LazyClip>} ClipFactory
  */
 /**
  * @template [C=BaseClipContext]
@@ -65,7 +65,10 @@ export function chainPose(names: string[], rotation: (t: number, i: number, n: n
  * @property {(factory: ClipFactory<C>, options?: ClipFactoryOptions<C>) => void} register Registra uma fábrica de clipes.
  * @property {(name: string) => boolean} unregister Remove uma fábrica pelo nome; devolve se existia.
  * @property {() => ClipFactoryInfo[]} list Fábricas registradas, da menor para a maior prioridade (a última vence).
- * @property {(root: THREE.Object3D, m: object, cfg?: object) => Record<string, THREE.AnimationClip>} create Cria todos os clipes registrados para um personagem.
+ * @property {(root: THREE.Object3D, m: object, cfg?: object) => Record<string, THREE.AnimationClip>} create Registro de
+ *   todos os clipes de um personagem. Os que a fábrica adiou (devolveu como função) são criados no primeiro acesso, com
+ *   a árvore de ossos como está agora (veja lazyClips.js).
+ * @property {number} version muda a cada register/unregister (para a chave de um cache de clipes)
  */
 /**
  * @template [C=BaseClipContext]
@@ -73,6 +76,7 @@ export function chainPose(names: string[], rotation: (t: number, i: number, n: n
  * @property {(root: THREE.Object3D, m: object, cfg: object) => C} [context] Monta o contexto das fábricas (uma vez por
  *   `create`). Padrão: `{ root, m, cfg, has, bones, clip }`, com `clip` sem osso raiz e `bones` = nomes de todos os nós.
  * @property {(clips: Record<string, THREE.AnimationClip>, ctx: C) => void} [finish] Ajusta os clipes prontos (no lugar).
+ *   Um clipe adiado passa por ele sozinho, ao ser criado.
  * @property {string} [registerName] Nome usado nas mensagens de erro de `register` (padrão 'registerClips').
  */
 /**
@@ -142,7 +146,7 @@ export type BaseClipContext = {
      */
     clip: ClipBuilder;
 };
-export type ClipFactory<C = BaseClipContext> = (ctx: C) => Record<string, THREE.AnimationClip>;
+export type ClipFactory<C = BaseClipContext> = (ctx: C) => Record<string, THREE.AnimationClip | import("./lazyClips.js").LazyClip>;
 export type ClipFactoryOptions<C = BaseClipContext> = {
     /**
      * Nome da fábrica (identifica-a em `unregister`/`list`; registrar o mesmo nome de novo a substitui). Padrão: `factory-N`.
@@ -179,9 +183,15 @@ export type ClipRegistry<C = BaseClipContext> = {
      */
     list: () => ClipFactoryInfo[];
     /**
-     * Cria todos os clipes registrados para um personagem.
+     * Registro de
+     * todos os clipes de um personagem. Os que a fábrica adiou (devolveu como função) são criados no primeiro acesso, com
+     * a árvore de ossos como está agora (veja lazyClips.js).
      */
     create: (root: THREE.Object3D, m: object, cfg?: object) => Record<string, THREE.AnimationClip>;
+    /**
+     * muda a cada register/unregister (para a chave de um cache de clipes)
+     */
+    version: number;
 };
 export type ClipRegistryOptions<C = BaseClipContext> = {
     /**
@@ -191,6 +201,7 @@ export type ClipRegistryOptions<C = BaseClipContext> = {
     context?: (root: THREE.Object3D, m: object, cfg: object) => C;
     /**
      * Ajusta os clipes prontos (no lugar).
+     * Um clipe adiado passa por ele sozinho, ao ser criado.
      */
     finish?: (clips: Record<string, THREE.AnimationClip>, ctx: C) => void;
     /**

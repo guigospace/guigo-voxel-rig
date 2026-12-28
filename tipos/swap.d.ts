@@ -2,6 +2,8 @@
  * Troca, num AnimationMixer, as ações dos clipes que mudaram (mesmo nome, outro AnimationClip) por ações dos clipes
  * novos, mantendo tempo (proporcional, se a duração mudou), peso, velocidade, laço, pausa e um fade em curso. As ações
  * velhas param e saem do cache do mixer. Clipes que sumiram têm a ação parada.
+ * Só as ações que estão tocando são trocadas na hora; a de um clipe parado é criada quando o mapa é consultado
+ * (`get`, `has`, percorrer), para não criar clipes que ninguém está usando.
  * @param {THREE.AnimationMixer} mixer
  * @param {Record<string, THREE.AnimationClip>} before clipes antes da troca (resultado.previousClips)
  * @param {Record<string, THREE.AnimationClip>} after clipes depois (character.clips)
@@ -10,12 +12,27 @@
  */
 export function swapClipActions(mixer: THREE.AnimationMixer, before: Record<string, THREE.AnimationClip>, after: Record<string, THREE.AnimationClip>, root?: THREE.Object3D): Map<THREE.AnimationAction, THREE.AnimationAction | null>;
 /**
- * Nomes dos clipes que mudaram (outro objeto), entraram ou saíram, na ordem: os de antes, depois os novos.
+ * Nomes dos clipes que mudaram (outro objeto), entraram ou saíram, na ordem: os de antes, depois os novos. Um clipe
+ * que não chegou a ser criado antes da troca conta como mudado; os que já existiam são criados em `after` para comparar.
  * @param {Record<string, THREE.AnimationClip>} before
  * @param {Record<string, THREE.AnimationClip>} after
  * @returns {string[]}
  */
 export function changedClipNames(before: Record<string, THREE.AnimationClip>, after: Record<string, THREE.AnimationClip>): string[];
+/**
+ * Acrescenta `changedClips` e `clipsChanged` ao resultado de uma troca, calculados só se alguém os ler (comparar cria
+ * os clipes novos dos que já existiam).
+ * @template {{ clips: Record<string, THREE.AnimationClip>, previousClips: Record<string, THREE.AnimationClip> }} R
+ * @param {R} result
+ * @returns {R & { clipsChanged: boolean, changedClips: string[] }}
+ */
+export function clipChanges<R extends {
+    clips: Record<string, THREE.AnimationClip>;
+    previousClips: Record<string, THREE.AnimationClip>;
+}>(result: R): R & {
+    clipsChanged: boolean;
+    changedClips: string[];
+};
 /**
  * Põe `child` em `parent` logo depois de `prev` (null = no começo), sem disparar outros eventos além de 'added'.
  * @param {THREE.Object3D} parent
@@ -48,7 +65,8 @@ export function withRestPose<T>(st: RestPoseState, fn: () => T): T;
  * @property {(fn: () => void) => void} [atRest] roda a criação com o personagem em repouso (ex.: withRestPose)
  */
 /**
- * Refaz os clipes do pacote (no cache, se houver) e mantém os objetos dos que não mudaram.
+ * Refaz os clipes do pacote (no cache, se houver) e mantém os objetos dos que não mudaram. Os adiados só são criados
+ * (e comparados com o anterior) no primeiro acesso; o registro `previous` é fechado (closeClips).
  * @param {RebuildClipsOptions} options
  * @returns {{ clips: Record<string, THREE.AnimationClip>, key: string | null }} clipes novos e a chave no cache
  */
@@ -56,6 +74,7 @@ export function rebuildClips({ root, m, cfg, create, cache, key: keyOf, previous
     clips: Record<string, THREE.AnimationClip>;
     key: string | null;
 };
+export function memoClipKey(c: any): any;
 /**
  * Valida o grupo e os campos de um setPart: lança TypeError se o grupo não existe ou se um campo não é dele.
  * @param {Record<string, string[]>} groups grupo → campos

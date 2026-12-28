@@ -37,9 +37,11 @@ export function positionKey(geometry: any): string;
  * @typedef {object} CharacterCache
  * @property {import('guigo-voxel-engine').GeometryCache} geometries geometrias por parte (contagem de referências)
  * @property {(root: import('three').Object3D, m: object, cfg: object, create: () => Record<string, import('three').AnimationClip>, key?: string | ClipKeyFunction) => { key: string, clips: Record<string, import('three').AnimationClip> }} acquireClips
- *   clipes compartilhados (cria com create() na primeira vez); devolva com releaseClips(key). `key`: a chave do
+ *   clipes compartilhados (chame com o personagem em repouso; os adiados são criados no primeiro acesso); devolva com releaseClips(key). `key`: a chave do
  *   conjunto, ou a função que a calcula (padrão: clipSetKey)
  * @property {(key: string) => boolean} releaseClips
+ * @property {(key: string) => boolean} retainClips segura um conjunto existente (mais uma referência): os clipes já
+ *   criados continuam prontos mesmo sem personagem que os use; devolva com releaseClips. false se o conjunto não existe
  * @property {() => { geometries: { entries: number, references: number, hits: number, misses: number, disposed: number }, clips: { sets: number, references: number, hits: number, misses: number, unique: number, created: number } }} stats
  *   clips.sets/hits/misses: conjuntos (chave do corpo); clips.unique: AnimationClip distintos guardados; clips.created: clipes criados antes da troca por um idêntico
  */
@@ -117,7 +119,7 @@ export type CharacterCache = {
      */
     geometries: import("guigo-voxel-engine").GeometryCache;
     /**
-     *   clipes compartilhados (cria com create() na primeira vez); devolva com releaseClips(key). `key`: a chave do
+     *   clipes compartilhados (chame com o personagem em repouso; os adiados são criados no primeiro acesso); devolva com releaseClips(key). `key`: a chave do
      *   conjunto, ou a função que a calcula (padrão: clipSetKey)
      */
     acquireClips: (root: import("three").Object3D, m: object, cfg: object, create: () => Record<string, import("three").AnimationClip>, key?: string | ClipKeyFunction) => {
@@ -125,6 +127,11 @@ export type CharacterCache = {
         clips: Record<string, import("three").AnimationClip>;
     };
     releaseClips: (key: string) => boolean;
+    /**
+     * segura um conjunto existente (mais uma referência): os clipes já
+     * criados continuam prontos mesmo sem personagem que os use; devolva com releaseClips. false se o conjunto não existe
+     */
+    retainClips: (key: string) => boolean;
     /**
      *   clips.sets/hits/misses: conjuntos (chave do corpo); clips.unique: AnimationClip distintos guardados; clips.created: clipes criados antes da troca por um idêntico
      */

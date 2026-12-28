@@ -286,6 +286,32 @@ console.log('troca de peças');
 }
 
 // ---------------------------------------------------------------------------------------
+console.log('clipes adiados');
+{
+  const raiz = new THREE.Group(), osso = new THREE.Group(); osso.name = 'Corpo'; raiz.add(osso); osso.position.y = 2;
+  let feitos = 0;
+  const reg = R.createClipRegistry({ finish: (c) => { for (const x of Object.values(c)) x.userData.fim = true; } });
+  const mede = (nome) => ({ root }) => ({ [nome]: () => { feitos++; root.updateMatrixWorld(true); return new THREE.AnimationClip(nome, 1 + root.getObjectByName('Corpo').getWorldPosition(new THREE.Vector3()).y, []); } });
+  reg.register(mede('A'), { name: 'a' });
+  reg.register(({ clip }) => ({ B: clip('B', 1, [{ t: 0, p: {} }, { t: 1, p: {} }]), C: R.lazyClip(() => { feitos++; return new THREE.AnimationClip('C', 3, []); }, 'igual') }), { name: 'b' });
+  const v0 = reg.version; reg.register(() => ({}), { name: 'z' }); reg.unregister('z'); assert.equal(reg.version, v0 + 2);
+  const c = reg.create(raiz, {}, {});
+  assert.deepEqual([Object.keys(c), feitos, R.peekClip(c, 'A'), R.peekClip(c, 'B').name], [['A', 'B', 'C'], 0, null, 'B']);
+  osso.position.y = 50; raiz.rotation.y = 2.5;
+  const copia = R.copyClips(c);
+  assert.equal(c.A.duration, 3, 'medido na pose da criação'); assert.equal(copia.A, c.A); assert.equal(feitos, 1);
+  assert.deepEqual([osso.position.y, raiz.rotation.y, raiz.rotation.x, c.A.userData.fim], [50, 2.5, 0, true]);
+  R.closeClips(c); assert.equal(c.C, undefined); assert.equal(c.A.name, 'A'); osso.position.y = 2;
+  // cache: chave de conteúdo divide entre conjuntos; o clipe sem chave é de cada um
+  const cache = R.characterCache(); feitos = 0;
+  const [x, y] = ['x', 'y'].map((k) => cache.acquireClips(raiz, {}, {}, () => reg.create(raiz, {}, {}), k));
+  assert.equal(x.clips.C, y.clips.C); assert.equal(feitos, 1);
+  assert.ok(cache.retainClips('x') && !cache.retainClips('nada'));
+  cache.releaseClips('x'); cache.releaseClips('y'); assert.equal(cache.stats().clips.unique, 2);
+  cache.releaseClips('x'); assert.deepEqual([cache.stats().clips.sets, cache.stats().clips.unique], [0, 0]);
+  ok('criados no primeiro acesso, na pose da criação; registro fechado; chave de conteúdo e retainClips no cache');
+}
+
 console.log('LOD');
 {
   const cache = R.characterCache();

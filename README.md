@@ -17,6 +17,7 @@ O que o rig oferece:
 | `weapons` | registro e validação de armas, malha da arma, encaixe de armas em encaixes nomeados |
 | `basic-weapons` | **as 10 armas básicas desenhadas**, uma por arquétipo (só no subcaminho: quem quer importa) |
 | `validation` | colisão entre grupos de malhas e contato com o chão durante uma animação, com regras próprias de cada esqueleto |
+| `lazyClips` | clipes adiados: cada `AnimationClip` só é criado no primeiro uso |
 | `cache` | cache por parte (geometrias com contagem de referências) e clipes compartilhados |
 | `lod` | níveis de detalhe por personagem (uma malha reduzida por nível, presa aos mesmos ossos) |
 | `swap` | infraestrutura da troca de peças: ações do mixer, clipes refeitos mantendo os objetos, pose de repouso |
@@ -194,6 +195,7 @@ registro.register(({ clip }) => ({
 }), { name: 'base', priority: 0 });
 registro.register(fabricaDeVoo, { name: 'voo', priority: 10, when: (ctx) => ctx.has('AsaD') });
 const clipes = registro.create(grupo, medidas, cfg);
+// adiado: `Idle: () => clip('Idle', …)` só é criado quando alguém ler clipes.Idle (Object.keys e `in` não criam nada)
 ```
 
 Chaves: `{ t, x?, y?, z?, p: { Osso: [rx, ry, rz] }, ease? }` (graus, Euler XYZ; `x, y, z` deslocam o osso raiz em
@@ -233,6 +235,13 @@ os seus: `p.collision.registerPair('arma_boca', 'patas', undefined, { weapon: tr
   `checkGroupFields`, `changedClipNames`: a base de `setPart` / `updateConfig` (a tabela de quais partes refazer é de
   cada criador).
 - `loadClipsFromGLB(fonte, { character | bones, fit })`.
+- Clipes adiados: `lazyClip(() => clip(…), chave?)` numa fábrica. A `chave` (texto ou função) deve conter tudo o que o
+  clipe lê do personagem: com cache, corpos diferentes com a mesma chave recebem o mesmo clipe sem criá-lo de novo. Não
+  use chave num clipe que mede o contorno do corpo. O clipe criado tarde sai igual ao criado na montagem: a árvore volta
+  ao repouso enquanto a fábrica roda. Na troca de peças, o registro velho guarda só os clipes que já tinha criado.
+- `peekClip(clipes, nome)` (o clipe, se já existe) e `copyClips(clipes)` não criam nada; `{ ...clipes }` cria todos.
+- `personagem.prepareClips(nomes?)` cria antes; `cache.retainClips(chave)` segura um conjunto sem personagem.
+- `personagem.addClip('Guarda', (p) => derivar(p.clips.Idle))`: refeito a cada troca de arma ou de corpo, quando usado.
 
 ## Desenvolvimento
 

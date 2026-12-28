@@ -22,6 +22,10 @@
       "types": "./tipos/animations.d.ts",
       "default": "./src/animations.js"
     },
+    "./lazyClips": {
+      "types": "./tipos/lazyClips.d.ts",
+      "default": "./src/lazyClips.js"
+    },
     "./archetypes": {
       "types": "./tipos/archetypes.d.ts",
       "default": "./src/archetypes.js"

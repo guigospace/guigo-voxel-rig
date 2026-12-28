@@ -15,6 +15,7 @@
 //   const clipes = registro.create(grupo, medidas, cfg);
 
 import * as THREE from 'three';
+import { clipCell, setClipCell, restSnapshot } from './lazyClips.js';
 
 /**
  * Chave de animação passada a um construtor de clipes (`clipBuilder`).
@@ -139,7 +140,7 @@ export function chainPose(names, rotation) {
 
 /**
  * @template [C=BaseClipContext]
- * @typedef {(ctx: C) => Record<string, THREE.AnimationClip | (() => THREE.AnimationClip)>} ClipFactory
+ * @typedef {(ctx: C) => Record<string, THREE.AnimationClip | import('./lazyClips.js').LazyClip>} ClipFactory
  */
 
 /**
@@ -163,7 +164,10 @@ export function chainPose(names, rotation) {
  * @property {(factory: ClipFactory<C>, options?: ClipFactoryOptions<C>) => void} register Registra uma fábrica de clipes.
  * @property {(name: string) => boolean} unregister Remove uma fábrica pelo nome; devolve se existia.
  * @property {() => ClipFactoryInfo[]} list Fábricas registradas, da menor para a maior prioridade (a última vence).
- * @property {(root: THREE.Object3D, m: object, cfg?: object) => Record<string, THREE.AnimationClip>} create Cria todos os clipes registrados para um personagem.
+ * @property {(root: THREE.Object3D, m: object, cfg?: object) => Record<string, THREE.AnimationClip>} create Registro de
+ *   todos os clipes de um personagem. Os que a fábrica adiou (devolveu como função) são criados no primeiro acesso, com
+ *   a árvore de ossos como está agora (veja lazyClips.js).
+ * @property {number} version muda a cada register/unregister (para a chave de um cache de clipes)
  */
 
 /**
@@ -172,6 +176,7 @@ export function chainPose(names, rotation) {
  * @property {(root: THREE.Object3D, m: object, cfg: object) => C} [context] Monta o contexto das fábricas (uma vez por
  *   `create`). Padrão: `{ root, m, cfg, has, bones, clip }`, com `clip` sem osso raiz e `bones` = nomes de todos os nós.
  * @property {(clips: Record<string, THREE.AnimationClip>, ctx: C) => void} [finish] Ajusta os clipes prontos (no lugar).
+ *   Um clipe adiado passa por ele sozinho, ao ser criado.
  * @property {string} [registerName] Nome usado nas mensagens de erro de `register` (padrão 'registerClips').
  */
 
@@ -185,12 +190,14 @@ export function chainPose(names, rotation) {
 export function createClipRegistry({ context = defaultClipContext, finish = null, registerName = 'registerClips' } = {}) {
   /** @type {{ name: string, factory: Function, when: Function | null, priority: number, order: number }[]} */
   const factories = [];
-  let registrationOrder = 0;
+  const uid = ++registries;
+  let registrationOrder = 0, version = 0;
   const warnedTies = new Set();
   return {
+    get version() { return version; },
     register(factory, { name, when, priority = 0 } = {}) {
       if (typeof factory !== 'function') throw new TypeError(`${registerName}: a fábrica deve ser uma função`);
-      const order = registrationOrder++;
+      const order = registrationOrder++; version++;
       name = name ?? `factory-${order}`;
       const entry = { name, factory, when: when || null, priority, order };
       const i = factories.findIndex((f) => f.name === name);
@@ -201,7 +208,7 @@ export function createClipRegistry({ context = defaultClipContext, finish = null
     unregister(name) {
       const i = factories.findIndex((f) => f.name === name);
       if (i < 0) return false;
-      factories.splice(i, 1);
+      factories.splice(i, 1); version++;
       return true;
     },
     list() {
@@ -222,13 +229,26 @@ export function createClipRegistry({ context = defaultClipContext, finish = null
           out[n] = c; owner[n] = f;
         }
       }
-      // uma fábrica pode devolver `() => AnimationClip`: só roda a que venceu o nome, depois de todas as fábricas
-      for (const [n, c] of Object.entries(out)) if (typeof c === 'function') out[n] = c();
-      if (finish) finish(out, ctx);
-      return out;
+      // uma fábrica pode devolver `() => AnimationClip`: só roda a que venceu o nome, depois de todas as fábricas, e só
+      // no primeiro acesso ao clipe
+      const ready = {}, lazy = [];
+      for (const [n, c] of Object.entries(out)) if (typeof c === 'function') lazy.push(n); else ready[n] = c;
+      if (finish) finish(ready, ctx);
+      if (!lazy.length) return ready;
+      const atRest = restSnapshot(root), record = {};
+      for (const n of Object.keys(out)) {
+        if (n in ready) { record[n] = ready[n]; continue; }
+        const make = /** @type {import('./lazyClips.js').LazyClip} */ (out[n]), from = `${uid}.${owner[n].order}:${n}:`;
+        setClipCell(record, n, clipCell(
+          () => atRest(() => { const one = { [n]: make() }; if (finish) finish(one, ctx); return one[n]; }),
+          () => (make.key === undefined ? undefined : from + (typeof make.key === 'function' ? atRest(make.key) : make.key))));
+      }
+      return record;
     },
   };
 }
+
+let registries = 0;
 
 /** Contexto padrão de um registro: ossos = todos os nós com nome; `clip` sem osso raiz. */
 function defaultClipContext(root, m, cfg) {
