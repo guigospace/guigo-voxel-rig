@@ -34,8 +34,8 @@ O rig depende só do motor e de three, os dois como `peerDependencies` (fica uma
 ```json
 "dependencies": {
   "three": "0.187.0",
-  "guigo-voxel-engine": "github:guigospace/guigo-voxel-engine#v0.3.0",
-  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.3.1"
+  "guigo-voxel-engine": "github:guigospace/guigo-voxel-engine#v0.4.0",
+  "guigo-voxel-rig": "github:guigospace/guigo-voxel-rig#v0.4.0"
 }
 ```
 
