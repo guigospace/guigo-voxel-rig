@@ -72,6 +72,9 @@
 /** @typedef {import('./buildRig.js').RigSwapResult} RigSwapResult */
 export { defineRig, isRig } from './defineRig.js';
 export { buildRig } from './buildRig.js';
+/** @typedef {import('./lazyClips.js').LazyClip} LazyClip */
+/** @typedef {import('./lazyClips.js').AddClip} AddClip */
+export { lazyClip, peekClip, copyClips, closeClips, clipEdits, restSnapshot } from './lazyClips.js';
 export { EASINGS, EASE_RATE, easeKeys, clipBuilder, chainPose, createClipRegistry } from './animations.js';
 export { SOCKET_TYPES, defineSockets, findSocket, socketsOfType, socketNode, socketPosition, socketQuaternion, restSocketNode, socketNodes } from './sockets.js';
 export { ARCHETYPES, ARCHETYPE_IDS, archetype, validateArchetype, registerArchetype, setArchetypePose, archetypeSocketTypes, canMount, mountForSide, mountOffset } from './archetypes.js';
@@ -89,5 +92,5 @@ export {
 } from './cache.js';
 export { WEAPON_MARGIN, weaponDepthMeter, judgeWeapon } from './weaponDepth.js';
 export { buildCharacterLOD } from './lod.js';
-export { swapClipActions, changedClipNames, insertChild, withRestPose, rebuildClips, checkGroupFields } from './swap.js';
+export { swapClipActions, changedClipNames, clipChanges, memoClipKey, insertChild, withRestPose, rebuildClips, checkGroupFields } from './swap.js';
 export { loadClipsFromGLB } from './clipsGLB.js';

@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import { animationClipKey } from './cache.js';
+import { clipCell, clipCellOf, setClipCell, peekClip, closeClips, contentKeyOf } from './lazyClips.js';
 import { socketNodes, socketPosition, socketQuaternion } from './sockets.js';
 
 // ======================================================================================
@@ -24,6 +25,8 @@ import { socketNodes, socketPosition, socketQuaternion } from './sockets.js';
  * Troca, num AnimationMixer, as ações dos clipes que mudaram (mesmo nome, outro AnimationClip) por ações dos clipes
  * novos, mantendo tempo (proporcional, se a duração mudou), peso, velocidade, laço, pausa e um fade em curso. As ações
  * velhas param e saem do cache do mixer. Clipes que sumiram têm a ação parada.
+ * Só as ações que estão tocando são trocadas na hora; a de um clipe parado é criada quando o mapa é consultado
+ * (`get`, `has`, percorrer), para não criar clipes que ninguém está usando.
  * @param {THREE.AnimationMixer} mixer
  * @param {Record<string, THREE.AnimationClip>} before clipes antes da troca (resultado.previousClips)
  * @param {Record<string, THREE.AnimationClip>} after clipes depois (character.clips)
@@ -31,44 +34,89 @@ import { socketNodes, socketPosition, socketQuaternion } from './sockets.js';
  * @returns {Map<THREE.AnimationAction, THREE.AnimationAction | null>} ação velha → ação nova (null = o clipe sumiu)
  */
 export function swapClipActions(mixer, before, after, root = /** @type {THREE.Object3D} */ (mixer.getRoot())) {
-  const out = new Map();
-  for (const [name, oldClip] of Object.entries(before || {})) {
-    const newClip = after && after[name];
-    if (newClip === oldClip) continue;
+  const out = new SwappedActions();
+  for (const name of Object.keys(before || {})) {
+    const oldClip = peekClip(before, name);
+    if (!oldClip || (after && peekClip(after, name) === oldClip)) continue;
     const a = mixer.existingAction(oldClip, root);
     if (!a) continue;
-    let b = null;
-    if (newClip) {
-      b = mixer.clipAction(newClip, root, a.blendMode);
-      b.loop = a.loop; b.repetitions = a.repetitions; b.clampWhenFinished = a.clampWhenFinished;
-      b.zeroSlopeAtStart = a.zeroSlopeAtStart; b.zeroSlopeAtEnd = a.zeroSlopeAtEnd;
-      b.timeScale = a.timeScale; b.weight = a.weight; b.enabled = a.enabled;
-      b.time = oldClip.duration > 0 && newClip.duration !== oldClip.duration ? a.time * newClip.duration / oldClip.duration : a.time;
-      const ia = /** @type {any} */ (a), ib = /** @type {any} */ (b);
-      ib._loopCount = ia._loopCount;
-      // fade / warp em curso: o interpolador (do mixer) passa para a ação nova
-      ib._weightInterpolant = ia._weightInterpolant; ia._weightInterpolant = null;
-      ib._timeScaleInterpolant = ia._timeScaleInterpolant; ia._timeScaleInterpolant = null;
-      if (a.isScheduled()) { b.play(); b.paused = a.paused; }
-      else b.paused = a.paused;
-    }
-    a.stop();
-    mixer.uncacheAction(oldClip, root);
-    out.set(a, b);
+    if (a.isScheduled()) { if (after?.[name] !== oldClip) out.set(a, swapAction(mixer, a, oldClip, after && after[name], root)); }
+    else { mixer.uncacheAction(oldClip, root); out.later(a, () => (after?.[name] === oldClip ? undefined : swapAction(mixer, a, oldClip, after && after[name], root))); }
   }
   return out;
 }
 
+/** Mapa ação velha → nova em que as das ações paradas só são feitas ao consultar. @extends {Map<any, any>} */
+class SwappedActions extends Map {
+  constructor() { super(); /** @type {Map<any, () => any>} */ this.pending = new Map(); }
+  later(a, make) { this.pending.set(a, make); }
+  settle(a) { const make = this.pending.get(a); if (make) { this.pending.delete(a); const b = make(); if (b !== undefined) super.set(a, b); } }
+  settleAll() { for (const a of [...this.pending.keys()]) this.settle(a); }
+  get(a) { this.settle(a); return super.get(a); }
+  has(a) { this.settle(a); return super.has(a); }
+  get size() { this.pending && this.settleAll(); return super.size; }
+  entries() { this.settleAll(); return super.entries(); }
+  keys() { this.settleAll(); return super.keys(); }
+  values() { this.settleAll(); return super.values(); }
+  forEach(fn, self) { this.settleAll(); super.forEach(fn, self); }
+  [Symbol.iterator]() { return this.entries(); }
+}
+
+/** Passa o estado da ação `a` (do clipe velho) para a do clipe novo; devolve a nova, ou null sem clipe novo. */
+function swapAction(mixer, a, oldClip, newClip, root) {
+  let b = null;
+  if (newClip) {
+    b = mixer.clipAction(newClip, root, a.blendMode);
+    b.loop = a.loop; b.repetitions = a.repetitions; b.clampWhenFinished = a.clampWhenFinished;
+    b.zeroSlopeAtStart = a.zeroSlopeAtStart; b.zeroSlopeAtEnd = a.zeroSlopeAtEnd;
+    b.timeScale = a.timeScale; b.weight = a.weight; b.enabled = a.enabled;
+    b.time = oldClip.duration > 0 && newClip.duration !== oldClip.duration ? a.time * newClip.duration / oldClip.duration : a.time;
+    const ia = /** @type {any} */ (a), ib = /** @type {any} */ (b);
+    ib._loopCount = ia._loopCount;
+    // fade / warp em curso: o interpolador (do mixer) passa para a ação nova
+    ib._weightInterpolant = ia._weightInterpolant; ia._weightInterpolant = null;
+    ib._timeScaleInterpolant = ia._timeScaleInterpolant; ia._timeScaleInterpolant = null;
+    if (a.isScheduled()) { b.play(); b.paused = a.paused; }
+    else b.paused = a.paused;
+  }
+  a.stop();
+  mixer.uncacheAction(oldClip, root);
+  return b;
+}
+
 /**
- * Nomes dos clipes que mudaram (outro objeto), entraram ou saíram, na ordem: os de antes, depois os novos.
+ * Nomes dos clipes que mudaram (outro objeto), entraram ou saíram, na ordem: os de antes, depois os novos. Um clipe
+ * que não chegou a ser criado antes da troca conta como mudado; os que já existiam são criados em `after` para comparar.
  * @param {Record<string, THREE.AnimationClip>} before
  * @param {Record<string, THREE.AnimationClip>} after
  * @returns {string[]}
  */
 export function changedClipNames(before, after) {
   const out = [];
-  for (const n of new Set([...Object.keys(before), ...Object.keys(after)])) if (before[n] !== after[n]) out.push(n);
+  for (const n of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const cell = clipCellOf(before, n);
+    if (cell && cell === clipCellOf(after, n)) continue;   // o mesmo clipe adiado
+    const old = peekClip(before, n);
+    if (!old || !(n in after) || old !== after[n]) out.push(n);
+  }
   return out;
+}
+
+/**
+ * Acrescenta `changedClips` e `clipsChanged` ao resultado de uma troca, calculados só se alguém os ler (comparar cria
+ * os clipes novos dos que já existiam).
+ * @template {{ clips: Record<string, THREE.AnimationClip>, previousClips: Record<string, THREE.AnimationClip> }} R
+ * @param {R} result
+ * @returns {R & { clipsChanged: boolean, changedClips: string[] }}
+ */
+export function clipChanges(result) {
+  const { previousClips, clips } = result;
+  /** @type {string[] | null} */ let names = null;
+  const get = () => (names ??= previousClips === clips ? [] : changedClipNames(previousClips, clips));
+  return /** @type {any} */ (Object.defineProperties(result, {
+    changedClips: { get, enumerable: true, configurable: true },
+    clipsChanged: { get: () => get().length > 0, enumerable: true, configurable: true },
+  }));
 }
 
 // ======================================================================================
@@ -158,25 +206,37 @@ export function withRestPose(st, fn) {
  */
 
 /**
- * Refaz os clipes do pacote (no cache, se houver) e mantém os objetos dos que não mudaram.
+ * Refaz os clipes do pacote (no cache, se houver) e mantém os objetos dos que não mudaram. Os adiados só são criados
+ * (e comparados com o anterior) no primeiro acesso; o registro `previous` é fechado (closeClips).
  * @param {RebuildClipsOptions} options
  * @returns {{ clips: Record<string, THREE.AnimationClip>, key: string | null }} clipes novos e a chave no cache
  */
 export function rebuildClips({ root, m, cfg, create, cache = null, key: keyOf, previous = {}, previousKey = null, atRest = (fn) => fn() }) {
   let base, key = null;
   atRest(() => {
-    if (cache) { const sh = cache.acquireClips(root, m, cfg, create, keyOf); base = { ...sh.clips }; key = sh.key; }
+    if (cache) { const sh = cache.acquireClips(root, m, cfg, create, keyOf); base = sh.clips; key = sh.key; }
     else base = create();
   });
   if (!cache) {   // sem cache: o clipe igual ao anterior continua o mesmo objeto (as ações do mixer seguem)
-    const old = previous || {};
-    for (const [n, c] of Object.entries(base)) if (old[n] && old[n] !== c && memoClipKey(old[n]) === memoClipKey(c)) base[n] = old[n];
+    const same = (a, b) => a === b || memoClipKey(a) === memoClipKey(b);
+    for (const n of Object.keys(base)) {
+      const old = peekClip(previous || {}, n), cell = clipCellOf(base, n);
+      if (!old) continue;
+      if (!cell) { if (same(old, base[n])) base[n] = old; continue; }
+      setClipCell(base, n, clipCell(() => {
+        const k = cell.key();
+        if (k !== undefined && k === contentKeyOf(old)) return old;   // mesma chave de conteúdo: nem cria
+        const c = cell.get();
+        return c && same(old, c) ? old : c;
+      }, () => cell.key()));
+    }
   }
+  closeClips(previous || {});
   if (previousKey) cache.releaseClips(previousKey);
   return { clips: base, key };
 }
 const CLIP_KEYS = new WeakMap();
-function memoClipKey(c) { let k = CLIP_KEYS.get(c); if (!k) CLIP_KEYS.set(c, k = animationClipKey(c)); return k; }
+export function memoClipKey(c) { let k = CLIP_KEYS.get(c); if (!k) CLIP_KEYS.set(c, k = animationClipKey(c)); return k; }
 
 // ======================================================================================
 // grupos de campos

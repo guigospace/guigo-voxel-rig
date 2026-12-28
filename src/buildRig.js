@@ -19,7 +19,8 @@ import { S } from './common.js';
 import { sharedCharacterCache, voxelKeys, clipSetKey } from './cache.js';
 import { restSocketNode, socketNode, socketNodes } from './sockets.js';
 import { mountWeapons } from './weapons.js';
-import { swapClipActions, changedClipNames, insertChild, withRestPose, rebuildClips, checkGroupFields } from './swap.js';
+import { swapClipActions, clipChanges, insertChild, withRestPose, rebuildClips, checkGroupFields, memoClipKey } from './swap.js';
+import { copyClips, closeClips, clipEdits } from './lazyClips.js';
 import { isRig } from './defineRig.js';
 
 /** Campos aceitos em qualquer grupo de `setPart`. */
@@ -70,7 +71,9 @@ const RIG_FREE_FIELDS = ['name'];
  * @property {Record<string, THREE.Mesh>} weapons malhas das armas da configuração (`config.weapons`), por encaixe
  * @property {import('./defineRig.js').Rig} rig
  * @property {import('./cache.js').CharacterCache | null} cache
- * @property {(clip: THREE.AnimationClip) => THREE.AnimationClip} addClip acrescenta (ou substitui) um clipe; sobrevive às trocas
+ * @property {import('./lazyClips.js').AddClip} addClip acrescenta (ou substitui) um clipe; sobrevive às trocas. Com
+ *   `addClip(nome, (criatura) => clipe)`, o clipe é criado no primeiro uso e de novo a cada mudança de corpo ou de armas
+ * @property {(names?: string[]) => void} prepareClips cria já os clipes citados (padrão: todos)
  * @property {(name: string) => boolean} removeClip
  * @property {(name: string) => boolean} hasClip
  * @property {(group: string, values: object, options?: RigSwapOptions) => RigSwapResult} setPart troca campos de um grupo (`rig.groups`)
@@ -139,10 +142,9 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
   /** @type {Record<string, THREE.AnimationClip>} */ let baseClips = {};
   /** @type {Record<string, THREE.AnimationClip>} */ let clips = {};
   let clipsKey = null;
-  /** @type {Map<string, THREE.AnimationClip | null>} */ const edits = new Map();   // addClip (clipe) / removeClip (null)
+  const edits = clipEdits({ clips: () => clips, base: () => baseClips, character: () => character, same: (a, b) => memoClipKey(a) === memoClipKey(b) });
 
   const atRest = (fn) => withRestPose({ root, owned, rest, restRotation, sockets, bones }, fn);
-  const applyEdits = (c) => { for (const [n, v] of edits) { if (v) c[n] = v; else delete c[n]; } return c; };
   const pathTo = (o) => { const p = []; for (let x = o; x && x !== root; x = x.parent) p.unshift(x.name); return p.join('/'); };
   const drop = (g) => { if (cc && g.userData.cacheKey) cc.geometries.release(g.userData.cacheKey); else g.dispose(); };
   const geometryOf = (part) => {
@@ -269,7 +271,7 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
     if (armed.clips || r.shapeChanged || measuresChanged || fields.some((f) => clipFields.includes(f))) {
       const made = rebuildClips({ root, m, cfg, create: () => rig.clips.create(root, m, cfg), cache: cc, key: clipKey, previous: baseClips, previousKey: clipsKey, atRest });
       baseClips = made.clips; clipsKey = made.key;
-      clips = applyEdits({ ...baseClips });
+      closeClips(clips); clips = edits.apply(copyClips(baseClips));
     }
     root.updateMatrixWorld(true);
     return { fields, ...r };
@@ -301,14 +303,9 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
       return out;
     },
     get heightMeters() { return heightMeters; },
-    addClip(clip) {
-      if (!clip || !clip.name) throw new TypeError('addClip: o clipe precisa de um nome');
-      edits.set(clip.name, clip); clips[clip.name] = clip; return clip;
-    },
-    removeClip(name) {
-      const had = character.hasClip(name);
-      edits.set(name, null); delete clips[name]; return had;
-    },
+    addClip: /** @type {any} */ (edits.add),
+    removeClip: edits.remove,
+    prepareClips(names = Object.keys(clips)) { for (const n of names) clips[n]; },
     hasClip: (name) => Object.prototype.hasOwnProperty.call(clips, name),
     setPart(group, values, options) {
       checkGroupFields(rig.groups, group, values, { free: RIG_FREE_FIELDS });
@@ -318,10 +315,9 @@ export function buildRig(rig, input = {}, { bake = 0, cache = null, sources = nu
       if (disposed) throw new Error('updateConfig: personagem já descartado (dispose)');
       const t0 = performance.now(), previousClips = clips;
       const r = apply(rig.normalize({ ...cfg, ...values }, options.warnings), options.sources);
-      const changedClips = changedClipNames(previousClips, clips);
-      const actions = options.mixer && changedClips.length ? swapClipActions(options.mixer, previousClips, clips, root) : null;
+      const actions = options.mixer && previousClips !== clips ? swapClipActions(options.mixer, previousClips, clips, root) : null;
       if (options.mixer) refreshMixer(options.mixer, r.moves);
-      return { fields: r.fields, parts: r.parts, meshes: r.meshes, clipsChanged: changedClips.length > 0, changedClips, clips, previousClips, actions, ms: performance.now() - t0 };
+      return clipChanges({ fields: r.fields, parts: r.parts, meshes: r.meshes, clips, previousClips, actions, ms: performance.now() - t0 });
     },
     dispose() {
       if (disposed) return;

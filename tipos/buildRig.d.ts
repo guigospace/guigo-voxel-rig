@@ -98,9 +98,14 @@ export type RigCharacter = {
     rig: import("./defineRig.js").Rig;
     cache: import("./cache.js").CharacterCache | null;
     /**
-     * acrescenta (ou substitui) um clipe; sobrevive às trocas
+     * acrescenta (ou substitui) um clipe; sobrevive às trocas. Com
+     * `addClip(nome, (criatura) => clipe)`, o clipe é criado no primeiro uso e de novo a cada mudança de corpo ou de armas
      */
-    addClip: (clip: THREE.AnimationClip) => THREE.AnimationClip;
+    addClip: import("./lazyClips.js").AddClip;
+    /**
+     * cria já os clipes citados (padrão: todos)
+     */
+    prepareClips: (names?: string[]) => void;
     removeClip: (name: string) => boolean;
     hasClip: (name: string) => boolean;
     /**

@@ -18,8 +18,12 @@
 //     rodam. Um criador pode passar a sua própria chave em acquireClips.
 //  2. clipe a clipe: cada AnimationClip criado é trocado por um idêntico já existente (mesmo nome, duração,
 //     faixas e valores).
+// Clipes adiados (lazyClips.js) entram no conjunto quando alguém os lê: quem pede cria com o PRÓPRIO esqueleto (o
+// personagem que abriu o conjunto pode já ter trocado de arma ou saído). Com chave de conteúdo (lazyClip), um clipe
+// feito para outro conjunto é reaproveitado sem ser criado.
 
 import { geometryCache } from 'guigo-voxel-engine';
+import { clipCell, clipCellOf, setClipCell, restSnapshot } from './lazyClips.js';
 
 // ======================================================================================
 // Hash de 64 bits (duas faixas de 32) — por item, com soma dos itens (independe da ordem)
@@ -123,9 +127,11 @@ export function positionKey(geometry) {
  * @typedef {object} CharacterCache
  * @property {import('guigo-voxel-engine').GeometryCache} geometries geometrias por parte (contagem de referências)
  * @property {(root: import('three').Object3D, m: object, cfg: object, create: () => Record<string, import('three').AnimationClip>, key?: string | ClipKeyFunction) => { key: string, clips: Record<string, import('three').AnimationClip> }} acquireClips
- *   clipes compartilhados (cria com create() na primeira vez); devolva com releaseClips(key). `key`: a chave do
+ *   clipes compartilhados (chame com o personagem em repouso; os adiados são criados no primeiro acesso); devolva com releaseClips(key). `key`: a chave do
  *   conjunto, ou a função que a calcula (padrão: clipSetKey)
  * @property {(key: string) => boolean} releaseClips
+ * @property {(key: string) => boolean} retainClips segura um conjunto existente (mais uma referência): os clipes já
+ *   criados continuam prontos mesmo sem personagem que os use; devolva com releaseClips. false se o conjunto não existe
  * @property {() => { geometries: { entries: number, references: number, hits: number, misses: number, disposed: number }, clips: { sets: number, references: number, hits: number, misses: number, unique: number, created: number } }} stats
  *   clips.sets/hits/misses: conjuntos (chave do corpo); clips.unique: AnimationClip distintos guardados; clips.created: clipes criados antes da troca por um idêntico
  */
@@ -137,38 +143,68 @@ export function positionKey(geometry) {
  */
 export function characterCache() {
   const geometries = geometryCache();
-  /** @type {Map<string, { clips: Record<string, import('three').AnimationClip>, keys: string[], refs: number }>} */
+  /** @type {Map<string, { names: string[], clips: Map<string, import('three').AnimationClip>, keys: string[], refs: number }>} */
   const sets = new Map();
-  /** @type {Map<string, { clip: import('three').AnimationClip, refs: number }>} */
+  /** @type {Map<string, { clip: import('three').AnimationClip, refs: number, aliases: string[] }>} */
   const pool = new Map();
+  /** @type {Map<string, string>} chave de conteúdo de um clipe adiado → chave dele em pool */
+  const known = new Map();
+  /** Guarda um clipe no conjunto (o idêntico já existente, se houver). */
+  const store = (e, name, ck, clip) => {
+    let p = pool.get(ck);
+    if (!p) pool.set(ck, p = { clip, refs: 0, aliases: [] });
+    p.refs++; e.keys.push(ck); e.clips.set(name, p.clip);
+    return p.clip;
+  };
+  /** Cria o clipe adiado `name` do conjunto a partir do registro `own` (o do personagem que o pediu). */
+  const fill = (key, e, name, own) => {
+    if (e.clips.has(name)) return e.clips.get(name);
+    const cell = clipCellOf(own, name);
+    if (sets.get(key) !== e) return own[name];   // conjunto já devolvido por todos (personagem descartado)
+    const content = cell ? cell.key() : undefined;
+    const ck = content !== undefined ? known.get(content) : undefined;
+    if (ck !== undefined) return store(e, name, ck, null);
+    const clip = own[name];
+    if (!clip) return undefined;
+    created++;
+    const k = animationClipKey(clip), out = store(e, name, k, clip);
+    if (content !== undefined) { known.set(content, k); pool.get(k).aliases.push(content); }
+    return out;
+  };
   let hits = 0, misses = 0, created = 0;
   return {
     geometries,
     acquireClips(root, m, cfg, create, keyOf = clipSetKey) {
       const key = typeof keyOf === 'function' ? keyOf(root, m, cfg) : keyOf;
-      let e = sets.get(key);
+      let e = sets.get(key), own = null;
       if (e) hits++;
       else {
         misses++;
-        e = { clips: {}, keys: [], refs: 0 };
-        for (const [name, clip] of Object.entries(create())) {
-          const ck = animationClipKey(clip);
-          let p = pool.get(ck);
-          if (!p) pool.set(ck, p = { clip, refs: 0 });
-          p.refs++; created++;
-          e.clips[name] = p.clip; e.keys.push(ck);
-        }
-        sets.set(key, e);
+        own = create();
+        sets.set(key, e = { names: Object.keys(own), clips: new Map(), keys: [], refs: 0 });
+        for (const name of e.names) if (!clipCellOf(own, name)) { created++; store(e, name, animationClipKey(own[name]), own[name]); }
       }
       e.refs++;
-      return { key, clips: e.clips };
+      // registro deste personagem: o que falta é criado com o esqueleto dele, no repouso de agora
+      /** @type {Record<string, import('three').AnimationClip>} */ const clips = {};
+      const set = e;
+      let atRest = null;
+      const mine = () => (own ??= atRest(create));
+      for (const name of set.names) {
+        const ready = set.clips.get(name);
+        if (ready) { clips[name] = ready; continue; }
+        if (!own) atRest ??= restSnapshot(root);
+        setClipCell(clips, name, clipCell(() => fill(key, set, name, set.clips.has(name) ? {} : mine())));
+      }
+      return { key, clips };
     },
+    retainClips(key) { const e = sets.get(key); if (e) e.refs++; return !!e; },
     releaseClips(key) {
       const e = sets.get(key);
       if (!e) return false;
       if (--e.refs <= 0) {
         sets.delete(key);
-        for (const ck of e.keys) { const p = pool.get(ck); if (p && --p.refs <= 0) pool.delete(ck); }
+        for (const ck of e.keys) { const p = pool.get(ck); if (p && --p.refs <= 0) { pool.delete(ck); for (const a of p.aliases) known.delete(a); } }
       }
       return true;
     },

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 — em preparação
+
+- **Clipes adiados** (`guigo-voxel-rig/lazyClips`): uma fábrica pode devolver `Nome: () => clip(…)`; o clipe só é criado
+  ao ser lido, igual ao que seria na montagem. `lazyClip(fn, chave)` o divide entre corpos com a mesma chave de conteúdo.
+- `cache.acquireClips` devolve um registro por personagem e completa o conjunto conforme o uso; `cache.retainClips`.
+- `addClip(nome, (personagem) => clipe)`, refeito a cada mudança dos clipes; `prepareClips(nomes?)`.
+- `swapClipActions` só cria na hora os clipes das ações que estão tocando; as outras, ao consultar o mapa devolvido.
+- **Atenção:** `changedClips` e `clipsChanged` são calculados ao serem lidos, e um clipe que não chegou a ser usado antes
+  da troca conta como mudado; em `previousClips`, os clipes nunca usados passam a valer `undefined`.
+- `ClipRegistry.version`.
+
 ## 0.3.1 — 23/12/2026
 
 - Licença MIT; primeira versão publicada no GitHub. O código é o da 0.3.0.
