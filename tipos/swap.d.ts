@@ -24,17 +24,6 @@ export function changedClipNames(before: Record<string, THREE.AnimationClip>, af
  */
 export function insertChild(parent: THREE.Object3D, child: THREE.Object3D, prev: THREE.Object3D | null): void;
 /**
- * Estado que withRestPose precisa saber do personagem.
- * @typedef {object} RestPoseState
- * @property {THREE.Object3D} root grupo raiz
- * @property {Map<THREE.Object3D, THREE.Vector3>} rest osso → posição de montagem
- * @property {Map<THREE.Object3D, THREE.Quaternion>} [restRotation] osso → rotação de montagem (padrão: sem rotação)
- * @property {Map<THREE.Object3D, THREE.Object3D[]>} owned osso → malhas do personagem nele
- * @property {readonly import('./sockets.js').SocketDefinition[]} [sockets] encaixes: os nós presos neles (e o que está
- *   dentro, como a arma) são do personagem e voltam à pose do encaixe
- * @property {Map<string, THREE.Object3D>} [bones] nome → osso (para achar os nós de encaixe; padrão: procura na raiz)
- */
-/**
  * Roda `fn` com o personagem como recém-criado: ossos em repouso (posição e rotação de montagem), nós de encaixe na
  * pose do encaixe, grupo raiz na origem e sem pai, e só as peças do personagem (o que o jogo pendurou nos ossos e os
  * níveis de LOD saem por um instante). É assim que as fábricas de clipes, medições de repouso e a chave dos clipes

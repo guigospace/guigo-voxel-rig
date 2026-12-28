@@ -99,6 +99,18 @@ export function insertChild(parent, child, prev) {
  * @property {Map<string, THREE.Object3D>} [bones] nome → osso (para achar os nós de encaixe; padrão: procura na raiz)
  */
 
+/** Rotação de um nó: quaternion e Euler (os dois são guardados; veja restoreRotation). */
+function saveRotation(o) { return { q: o.quaternion.clone(), e: o.rotation.clone() }; }
+/**
+ * Devolve a rotação exata, quaternion e Euler. Escrever só o quaternion faz o three recalcular o Euler, que pode voltar
+ * como outra combinação de ângulos (y = 2,5 vira x = z = π, y = 0,64): o jogo que gira por `rotation.y` passaria a
+ * olhar para o lado errado. Quem foi escrito por último (o quaternion ou o Euler) reproduz o outro sem erro.
+ */
+function restoreRotation(o, { q, e }) {
+  o.quaternion.copy(q);
+  if (!o.rotation.equals(e)) o.rotation.copy(e);
+}
+
 /**
  * Roda `fn` com o personagem como recém-criado: ossos em repouso (posição e rotação de montagem), nós de encaixe na
  * pose do encaixe, grupo raiz na origem e sem pai, e só as peças do personagem (o que o jogo pendurou nos ossos e os
@@ -112,7 +124,7 @@ export function insertChild(parent, child, prev) {
 export function withRestPose(st, fn) {
   const { root, owned, rest, restRotation } = st;
   const saved = [];
-  const pose = (o, pos, q) => { saved.push([o, o.position.clone(), o.quaternion.clone(), o.scale.clone()]); o.position.copy(pos); if (q) o.quaternion.copy(q); else o.quaternion.identity(); o.scale.set(1, 1, 1); };
+  const pose = (o, pos, q) => { saved.push([o, o.position.clone(), saveRotation(o), o.scale.clone()]); o.position.copy(pos); if (q) o.quaternion.copy(q); else o.quaternion.identity(); o.scale.set(1, 1, 1); };
   for (const [o, pos] of rest) pose(o, pos, restRotation && restRotation.get(o));
   const attached = st.sockets ? socketNodes(st.bones || root, st.sockets) : [];
   for (const { socket, node } of attached) {
@@ -129,13 +141,13 @@ export function withRestPose(st, fn) {
     for (let i = o.children.length - 1; i >= 0; i--) if (!ours.has(o.children[i])) detached.push([o, i, o.children.splice(i, 1)[0]]);
   });
   const parent = root.parent;
-  const rootT = [root.position.clone(), root.quaternion.clone(), root.scale.clone()];
+  const rootT = /** @type {const} */ ([root.position.clone(), saveRotation(root), root.scale.clone()]);
   root.parent = null; root.position.set(0, 0, 0); root.quaternion.identity(); root.scale.set(1, 1, 1);
   root.updateMatrixWorld(true);
   try { return fn(); } finally {
-    root.parent = parent; root.position.copy(rootT[0]); root.quaternion.copy(rootT[1]); root.scale.copy(rootT[2]);
+    root.parent = parent; root.position.copy(rootT[0]); restoreRotation(root, rootT[1]); root.scale.copy(rootT[2]);
     for (let i = detached.length - 1; i >= 0; i--) { const [o, k, c] = detached[i]; o.children.splice(k, 0, c); }
-    for (const [o, p, q, s] of saved) { o.position.copy(p); o.quaternion.copy(q); o.scale.copy(s); }
+    for (const [o, p, q, s] of saved) { o.position.copy(p); restoreRotation(o, q); o.scale.copy(s); }
     root.updateMatrixWorld(true);
   }
 }

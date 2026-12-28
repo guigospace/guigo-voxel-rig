@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+LOD:
+
+- `lod.update(camera)` escolhe o nível pelo **tamanho na tela**: campo de visão, zoom, escala do personagem e corpos com
+  mais de 1,5 m. `distances` continua em metros, para uma câmera de 50°. `lod.update(ponto)` e `screenSize: false` usam só
+  os metros. Câmera ortográfica: vale a altura que ela enxerga. `lod.distanceTo(alvo)` diz a distância usada.
+- Troca de nível **suave**: por `fade` segundos (padrão 0,25; 0 = na hora) os dois níveis se misturam ponto a ponto.
+  `lod.update(alvo, dt)` usa o tempo do jogo em vez do relógio; `lod.fading`, `lod.finishTransition()`. `setLevel` e a
+  primeira chamada de `update` continuam na hora.
+- **Muda o padrão**: `distances` passa de `[12, 35]` para `[40, 90]`. Para o comportamento antigo:
+  `{ distances: [12, 35], screenSize: false, fade: 0 }`.
+- `keep` e `reduceAround`: malhas que ficam inteiras em todos os níveis (o rosto do humanoide) e a redução em volta delas.
+- Um nível sem sombra desliga também a sombra das malhas que ficam em todos os níveis (armas).
+
+Correção:
+
+- Trocar arma, roupa ou corpo não muda mais `group.rotation`: `withRestPose` devolve o Euler exato, e não só o quaternion
+  (com `rotation.y` além de 90°, o personagem voltava com x = z = π e passava a girar espelhado). Não é mais preciso usar a
+  ordem `YXZ`.
+
 ## 0.3.1 — 23/12/2026
 
 - Licença MIT; primeira versão publicada no GitHub. O código é o da 0.3.0.

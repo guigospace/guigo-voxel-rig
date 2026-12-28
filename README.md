@@ -225,8 +225,10 @@ os seus: `p.collision.registerPair('arma_boca', 'patas', undefined, { weapon: tr
 
 - `characterCache()` / `sharedCharacterCache()`: `cache.geometries.get(chave, criar)` divide geometrias por conteúdo
   (`voxelKey`); `cache.acquireClips(grupo, m, cfg, criar, chave?)` divide clipes entre corpos iguais (`clipSetKey`).
-- `buildCharacterLOD((o) => criar(cfg, o), { distances, factors, voxelize })`: o personagem ganha `lod` (`update`,
-  `setLevel`, `levelFor`); as geometrias com fonte `{ kind: 'voxels', voxels }` viram níveis reduzidos.
+- `buildCharacterLOD((o) => criar(cfg, o), { distances, factors, fade, screenSize, voxelize, keep })`: o personagem ganha `lod`
+  (`update`, `setLevel`, `levelFor`); as geometrias com fonte `{ kind: 'voxels', voxels }` viram níveis reduzidos. `distances`
+  (padrão `[40, 90]`) são metros numa câmera de 50°: `lod.update(camera)` corrige por campo de visão, zoom e escala, e a troca
+  é suave (`fade`, 0,25 s).
 - `swapClipActions(mixer, antes, depois)`, `rebuildClips({...})`, `withRestPose(st, fn)`, `insertChild`,
   `checkGroupFields`, `changedClipNames`: a base de `setPart` / `updateConfig` (a tabela de quais partes refazer é de
   cada criador).

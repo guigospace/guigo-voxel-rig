@@ -265,6 +265,14 @@ console.log('troca de peças');
   }));
   assert.deepEqual(visto, { brinquedo: false, maca: true, giro: 0, x: 0 });
   assert.ok(brinquedo.parent && d.group.getObjectByName('Cabeca').rotation.x === 0.5 && d.group.position.x === 3);
+  // a rotação volta exata, Euler e quaternion, qualquer que tenha sido escrito por último
+  const girado = { root: d.group, owned, rest, sockets: ENCAIXES }, osso = [...rest.keys()][1];
+  for (const ordem of ['XYZ', 'YXZ']) for (const y of [0.5, 2.5, -3, 7]) for (const o of [d.group, osso]) {
+    o.rotation.order = ordem; o.rotation.set(0.1, y, 0); const q = o.quaternion.toArray();
+    R.withRestPose(girado, () => {}); assert.deepEqual([o.rotation.toArray(), o.quaternion.toArray()], [[0.1, y, 0, ordem], q]);
+    o.quaternion.set(0.1, -0.9, 0.2, -0.3).normalize(); const [e2, q2] = [o.rotation.toArray(), o.quaternion.toArray()];
+    R.withRestPose(girado, () => {}); assert.deepEqual([o.rotation.toArray(), o.quaternion.toArray()], [e2, q2]);
+  }
   ok('withRestPose: repouso, só as peças do personagem (encaixes incluídos), tudo volta');
 
   const pai = new THREE.Group(), x = new THREE.Group(), y = new THREE.Group(), z = new THREE.Group();
@@ -320,6 +328,60 @@ console.log('LOD');
     for (let i = 0; i < pos.count; i++) alturas.add(Math.round(pos.getY(i) / 0.025));
     assert.equal(Math.min(...alturas), -16, n + ': a parte fina sumiu');
   }
+  // tamanho na tela: campo de visão, zoom, escala e corpo grande
+  const criar = (lado, opcoes) => R.buildCharacterLOD((o) => {
+    const group = new THREE.Group(), osso = new THREE.Group(), v = new Voxels().box(0, 0, 0, 4, lado, 4, '884422'), g = v.geometry({ size: 0.025, origin: 'none' });
+    osso.name = 'Corpo'; group.add(osso); osso.add(new THREE.Mesh(g, materials(0.025))); osso.children[0].castShadow = true;
+    const arma = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshBasicMaterial()); arma.castShadow = true; osso.add(arma);
+    o.sources.set(g, { kind: 'voxels', voxels: v, key: 'caixa' + lado });
+    return { group, arma, corpo: osso.children[0], dispose() { group.clear(); } };
+  }, { cache: false, ...opcoes });
+  const cam = (fov, z, zoom = 1) => { const c = new THREE.PerspectiveCamera(fov); c.position.z = z; c.zoom = zoom; return c; };
+  {
+    const c = criar(60, {}), perto = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
+    assert.deepEqual(c.lod.distances, [40, 90]);
+    perto(c.lod.distanceTo(cam(50, 60)), 60); perto(c.lod.distanceTo(new THREE.Vector3(0, 0, 60)), 60);
+    perto(c.lod.distanceTo(cam(50, 60, 3)), 20); assert.ok(c.lod.distanceTo(cam(90, 60)) > 120 && c.lod.distanceTo(cam(20, 60)) < 25);
+    c.group.scale.setScalar(2); c.group.updateMatrixWorld(true); perto(c.lod.distanceTo(cam(50, 60)), 30); perto(c.lod.distanceTo(new THREE.Vector3(0, 0, 60)), 60);
+    c.group.scale.setScalar(1); c.group.updateMatrixWorld(true);
+    const orto = new THREE.OrthographicCamera(-10, 10, 10, -10), altura = 20 / 2 / Math.tan(25 * Math.PI / 180); orto.position.z = 500;
+    perto(c.lod.distanceTo(orto), altura); orto.zoom = 2; perto(c.lod.distanceTo(orto), altura / 2);
+    perto(criar(120, {}).lod.distanceTo(cam(50, 60)), 30); perto(criar(20, {}).lod.distanceTo(cam(50, 60)), 60);   // 3 m: metade; 0,5 m: igual
+    perto(criar(120, { screenSize: false }).lod.distanceTo(cam(90, 60, 3)), 60);
+  }
+  // transição: dois níveis visíveis com materiais próprios; os do motor não mudam; termina sozinha, em setLevel, na troca e no dispose
+  {
+    const c = criar(60, { distances: [10, 30], fade: 0.2 }), um = criar(60, { distances: [10, 30], fade: 0.2 }), [l1, l2] = ['LOD1', 'LOD2'].map((n) => c.group.getObjectByName(n));
+    const mats = materials(0.025), m1 = l1.material, longe = (z) => new THREE.Vector3(0, 0, z);
+    assert.equal(c.lod.update(longe(20)), 1); assert.ok(!c.lod.fading && l1.visible && !c.corpo.visible, 'a primeira escolha é na hora');
+    assert.equal(c.lod.update(longe(1), 0), 0); assert.ok(c.lod.fading && l1.visible && c.corpo.visible);
+    assert.ok(c.corpo.material[0] !== mats[0] && l1.material[0] !== m1[0] && um.corpo.material === mats && c.arma.visible);
+    const sh = { uniforms: {}, vertexShader: '', fragmentShader: '#include <common>\nvoid main() {\n#include <color_fragment>\n}' }, sai = { ...sh, uniforms: {} };
+    c.corpo.material[0].onBeforeCompile(sh); l1.material[0].onBeforeCompile(sai);
+    assert.ok(sh.fragmentShader.includes('uRuidoVoxel') && sh.fragmentShader.includes('discard'));
+    assert.equal(c.corpo.material[0].customProgramCacheKey(), 'voxel-ruido|lod');
+    c.lod.update(longe(1), 0.05); assert.ok(Math.abs(sh.uniforms.uLodFade.value - 0.25) < 1e-9 && sai.uniforms.uLodFade.value === -sh.uniforms.uLodFade.value);
+    c.lod.update(longe(20), 0); assert.ok(c.lod.level === 1 && Math.abs(sai.uniforms.uLodFade.value) > 0.7, 'voltar atrás segue de onde estava');
+    c.lod.update(longe(20), 0.3); assert.ok(!c.lod.fading && l1.material === m1 && c.corpo.material === mats && !c.corpo.visible);
+    c.lod.update(longe(50), 0); assert.ok(c.arma.castShadow, 'a sombra fica até o fim'); c.lod.update(longe(50), 1);
+    assert.ok(!c.arma.castShadow && l2.visible && !l1.visible); c.lod.setLevel(0); assert.ok(c.arma.castShadow && c.corpo.visible && !l2.visible);
+    c.lod.update(longe(20), 0); c.lod.setLevel(2); assert.ok(!c.lod.fading && l2.visible && !l1.visible && !c.corpo.visible && c.corpo.material === mats);
+    c.lod.update(longe(1)); assert.ok(c.lod.fading); while (c.lod.fading) c.lod.update(longe(1));   // relógio próprio
+    assert.ok(c.corpo.visible && !l2.visible); c.lod.update(longe(20), 0); c.dispose(); assert.ok(!c.lod.fading && c.corpo.material === mats);
+    const seco = criar(60, { distances: [10], fade: 0 }); seco.lod.update(longe(1)); seco.lod.update(longe(20)); assert.ok(!seco.lod.fading && !seco.corpo.visible);
+    const some = criar(60, { distances: [10], hideBeyond: 30, fade: 0.2 }); some.lod.update(longe(20)); some.lod.update(longe(50), 0);
+    assert.ok(some.lod.level === -1 && some.arma.visible && some.lod.fading); some.lod.update(longe(50), 1); assert.ok(!some.arma.visible);
+    // malha que fica em todos os níveis
+    const v = new Voxels().box(0, 0, 0, 4, 4, 4, 'FFFFFF'), chamadas = [];
+    const k = R.buildCharacterLOD((o) => {
+      const group = new THREE.Group(), osso = new THREE.Group(); osso.name = 'Cabeca'; group.add(osso);
+      for (const kind of ['rosto', 'voxels']) { const g = v.geometry({ size: 0.025, origin: 'none' }), me = new THREE.Mesh(g, mats); me.name = kind; osso.add(me); o.sources.set(g, { kind, voxels: v, key: kind }); }
+      return { group };
+    }, { cache: false, keep: (s) => s.kind === 'rosto', reduceAround: (B, f) => { chamadas.push(f, B.cells.size); return B; } });
+    k.lod.setLevel(2); assert.ok(k.group.getObjectByName('rosto').visible && !k.group.getObjectByName('voxels').visible);
+    assert.deepEqual([chamadas, k.lod.drawCalls], [[2, 64, 4, 64], [2, 2, 2]]);
+  }
+  ok('LOD: tamanho na tela, transição com dither, malhas mantidas');
   ok('buildCharacterLOD: níveis, troca por distância, refeito na troca de peças, voxelize de fontes próprias');
 }
 

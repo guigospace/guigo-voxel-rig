@@ -15,10 +15,13 @@ export function buildCharacterLOD<P extends LODCharacterBase>(build: (options: {
 }) => P, options?: LODOptions & BuildLODOptions): P & {
     lod: CharacterLOD;
 };
+export type FadeState = {
+    progress: number;
+};
 export type LODOptions = {
     /**
-     * distância (m) em que cada nível reduzido começa; o tamanho define quantos
-     * níveis há além do completo (padrão [12, 35] → 3 níveis)
+     * distância (m, na câmera de referência) em que cada nível reduzido começa; o
+     * tamanho define quantos níveis há além do completo (padrão [40, 90] → 3 níveis)
      */
     distances?: number[];
     /**
@@ -26,7 +29,7 @@ export type LODOptions = {
      */
     factors?: number[];
     /**
-     * margem relativa da troca (padrão 0,1: entra no nível 1 a 13,2 m e volta ao 0 a 10,8 m)
+     * margem relativa da troca (padrão 0,1: entra no nível 1 a 44 m e volta ao 0 a 36 m)
      */
     hysteresis?: number;
     /**
@@ -34,9 +37,19 @@ export type LODOptions = {
      */
     hideBeyond?: number;
     /**
-     * se cada nível projeta sombra (padrão [true, true, false])
+     * se cada nível projeta sombra (padrão [true, true, false]); vale também para as malhas
+     * que ficam em todos os níveis (armas, rosto)
      */
     shadows?: boolean[];
+    /**
+     * padrão true: com uma câmera, o nível considera o tamanho na tela (campo de visão, zoom,
+     * escala e tamanho do corpo); false: só os metros até a câmera
+     */
+    screenSize?: boolean;
+    /**
+     * duração (s) da transição entre níveis em update() (padrão 0,25; 0 = troca na hora)
+     */
+    fade?: number;
     /**
      * padrão true (o cache compartilhado do módulo); false desliga
      */
@@ -56,24 +69,41 @@ export type CharacterLOD = {
      * quantos níveis existem (completo incluído)
      */
     count: number;
+    /**
+     * maior medida do corpo (m, escala 1) ao ser criado
+     */
+    size: number;
     distances: number[];
     /**
      * triângulos de cada nível (armas incluídas)
      */
     triangles: number[];
     /**
-     * malhas desenhadas em cada nível (sem sombra)
+     * malhas desenhadas em cada nível (sem sombra); durante uma transição, as dos dois níveis
      */
     drawCalls: number[];
     /**
-     * escolhe o nível pela distância da câmera
-     * (ou de um ponto) até o personagem, com histerese; devolve o nível
+     * há uma transição em curso
      */
-    update: (target: THREE.Object3D | THREE.Vector3) => number;
+    fading: boolean;
     /**
-     * força um nível (-1 esconde); update() volta a decidir depois
+     * escolhe o nível pelo tamanho na tela
+     * (câmera) ou pela distância (ponto) até o personagem, com histerese; devolve o nível. A troca é suave (`fade`), menos
+     * na primeira chamada. `dt` (s): avança a transição por ele em vez do relógio (câmera lenta, pausa)
+     */
+    update: (target: THREE.Object3D | THREE.Vector3, dt?: number) => number;
+    /**
+     * força um nível, na hora (-1 esconde); update() volta a decidir depois
      */
     setLevel: (level: number) => void;
+    /**
+     * termina já a transição em curso
+     */
+    finishTransition: () => void;
+    /**
+     * distância usada na escolha (m, já corrigida)
+     */
+    distanceTo: (target: THREE.Object3D | THREE.Vector3) => number;
     /**
      * nível que update() escolheria para esta distância (sem trocar)
      */
@@ -88,6 +118,17 @@ export type BuildLODOptions = {
      * converte fontes de tipos que não são 'voxels'
      */
     voxelize?: SourceVoxelizer;
+    /**
+     * malhas que ficam inteiras em todos os níveis,
+     * fora da redução (o rosto do humanoide): continuam sendo a malha do personagem, então trocar a geometria dela vale em
+     * todos os níveis
+     */
+    keep?: (source: import("./cache.js").GeometrySource) => boolean;
+    /**
+     * reduz os voxels de um osso que tem uma malha de `keep`,
+     * para não a cobrir nem ficar no mesmo plano: devolve voxels do tamanho ORIGINAL (não divididos por `factor`)
+     */
+    reduceAround?: (B: Voxels, factor: number) => Voxels;
 };
 export type LODCharacterBase = {
     group: THREE.Object3D;
@@ -95,6 +136,7 @@ export type LODCharacterBase = {
     updateConfig?: (values: object, options?: object) => {
         meshes: string[];
     };
+    dispose?: () => void;
 };
 import * as THREE from 'three';
 import { Voxels } from 'guigo-voxel-engine';
