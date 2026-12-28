@@ -126,11 +126,11 @@ export const contentKeyOf = (clip) => CLIP_KEY.get(clip);
  */
 export function restSnapshot(root) {
   /** @type {any[]} */ const shot = [];
-  root.traverse((o) => shot.push(state(o)));
+  root.traverse((o) => shot.push(treeState(o)));
   return (fn) => {
-    const now = shot.map((s) => state(s.o));
-    shot.forEach(restore); root.updateMatrixWorld(true);
-    try { return fn(); } finally { now.forEach(restore); root.updateMatrixWorld(true); }
+    const now = shot.map((s) => treeState(s.o));
+    shot.forEach(restoreTreeState); root.updateMatrixWorld(true);
+    try { return fn(); } finally { now.forEach(restoreTreeState); root.updateMatrixWorld(true); }
   };
 }
 /**
@@ -184,11 +184,11 @@ export function clipEdits({ clips, base, character, fit = (c) => c, same = (a, b
 
 // a rotação é copiada nos dois formatos sem passar pelos avisos de um para o outro: assim os ângulos de Euler do jogo
 // voltam exatamente os mesmos (recalculados do quaternion, um giro de 143° em Y viraria [180°, 37°, 180°])
-function state(o) {
+function treeState(o) {
   const { _x: x, _y: y, _z: z, _w: w } = o.quaternion, r = o.rotation;
   return { o, parent: o.parent, children: o.children.slice(), p: o.position.clone(), s: o.scale.clone(), q: [x, y, z, w], e: [r._x, r._y, r._z, r._order] };
 }
-function restore({ o, parent, children, p, s, q, e }) {
+function restoreTreeState({ o, parent, children, p, s, q, e }) {
   o.parent = parent; o.children = children.slice(); o.position.copy(p); o.scale.copy(s);
   [o.quaternion._x, o.quaternion._y, o.quaternion._z, o.quaternion._w] = q;
   [o.rotation._x, o.rotation._y, o.rotation._z, o.rotation._order] = e;
