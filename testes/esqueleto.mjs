@@ -97,7 +97,12 @@ console.log('defineRig: definição inválida');
   assert.throws(() => R.buildRig(definicao()), /deve ser o resultado de defineRig/);
   // erros que só aparecem ao desenhar
   const quebrado = (draw) => { const d = definicao(); d.bones[0].draw = draw; return () => R.buildRig(R.defineRig(d)); };
-  assert.throws(quebrado((v) => v.box(0.5, 0, 0, 2, 1, 1, 'FFFFFF')), /osso "Corpo": voxel com coordenada não inteira \(0\.5, 0, 0\)/);
+  // o motor 0.4 arredonda a posição quebrada e avisa (o 0.3 a guardava, e o rig a recusa)
+  {
+    const avisar = console.warn; let inteiros = true; console.warn = () => {};
+    try { quebrado((v) => { v.box(0.5, 0, 0, 2, 1, 1, 'FFFFFF'); for (const c of v.cells.values()) inteiros &&= [c.x, c.y, c.z].every(Number.isInteger); assert.ok(v.cells.size); })(); } finally { console.warn = avisar; }
+    assert.ok(inteiros, 'voxel em posição quebrada');
+  }
   assert.throws(quebrado((v, { colors }) => v.set(0, 0, 0, colors.pele)), /osso "Corpo", draw: cor "pele" não existe \(há: skin, belly, eye\)/);
   const longo = R.defineRig({ ...definicao(), measure: () => ({ leg: 8, len: 10, tail: 4 }), fields: { ...definicao().fields, neck: { type: 'number', default: 1, max: 999 } } });
   assert.throws(() => R.buildRig(longo, { neck: 300 }), /o limite é 255/);

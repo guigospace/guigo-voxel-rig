@@ -1,6 +1,6 @@
 {
   "name": "guigo-voxel-rig",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Base comum para personagens e criaturas voxel em Three.js (usa guigo-voxel-engine): esqueleto declarado por dados, encaixes nomeados, armas, validação de colisão, base das animações, cache, LOD e troca de peças.",
   "type": "module",
   "main": "src/index.js",
@@ -77,12 +77,12 @@
     "testar:ts": "tsc -p testes/consumo-ts/tsconfig.json"
   },
   "peerDependencies": {
-    "guigo-voxel-engine": "^0.3.0",
+    "guigo-voxel-engine": ">=0.3.0 <0.5.0",
     "three": ">=0.170.0 <0.188.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
-    "guigo-voxel-engine": "github:guigospace/guigo-voxel-engine#v0.3.0",
+    "guigo-voxel-engine": "github:guigospace/guigo-voxel-engine#v0.4.0",
     "three": "0.187.0",
     "typescript": "^5.6.0"
   },
